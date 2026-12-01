@@ -10,7 +10,7 @@ Para cada produto que você configurar, o monitor:
 
 Também manda um **resumo diário** com o menor preço de cada produto em cada loja.
 
-O exemplo que vem no `config.toml` monitora um **Nintendo Switch OLED** e o **GTA 6 para PS5**. Troque pelos produtos que você quiser.
+O exemplo (`config.example.toml`) monitora um **Nintendo Switch OLED** e o **GTA 6 para PS5**. Troque pelos produtos que você quiser, no arquivo ou pelo Telegram (`/add`).
 
 | Loja | Como coleta | Status |
 |---|---|---|
@@ -27,6 +27,7 @@ cd monitor-precos
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python -m playwright install chromium
+copy config.example.toml config.toml
 ```
 Funciona em Linux/macOS também: troque `run.bat` por `.venv/bin/python -m monitor.main` e o Agendador por `cron`.
 
@@ -38,6 +39,8 @@ Funciona em Linux/macOS também: troque `run.bat` por `.venv/bin/python -m monit
 5. Teste: `run.bat --teste-telegram`
 
 ## 2. Escolher os produtos (`config.toml`)
+O `config.toml` é a sua configuração: fica fora do git (como o `.env`), e o bot do Telegram também o altera. O `config.example.toml` é só o modelo.
+
 Cada produto é um bloco `[[produtos]]`. Para monitorar mais um, copie um bloco e ajuste. Exemplo:
 
 ```toml

@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from monitor.config import Produto, load_config
+from monitor.config import ROOT, Produto, load_config
 from monitor.filters import oferta_valida, preco_valido
 from monitor.main import decidir_alertas
 from monitor.models import Offer
@@ -76,8 +76,13 @@ def test_tipo_preco_invalido():
         Produto(nome="x", busca="x", preco_alvo=1, tipo_preco="boleto")
 
 
-def test_config_do_repositorio_carrega():
-    assert load_config().produtos
+def test_config_de_exemplo_carrega():
+    assert load_config(ROOT / "config.example.toml").produtos
+
+
+def test_config_ausente_explica_o_que_fazer(tmp_path):
+    with pytest.raises(FileNotFoundError, match="config.example.toml"):
+        load_config(tmp_path / "config.toml")
 
 
 def test_parse_brl():

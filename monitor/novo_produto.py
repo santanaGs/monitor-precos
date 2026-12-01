@@ -20,12 +20,16 @@ EXPIRA_EM = 15 * 60  # segundos sem resposta até a conversa ser esquecida
 BOTAO_PIX, BOTAO_PARCELADO = "💰 À vista/PIX", "💳 Parcelado sem juros"
 BOTAO_SALVAR, BOTAO_CANCELAR = "✅ Salvar", "❌ Cancelar"
 PALAVRAS_IGNORADAS = {"de", "da", "do", "das", "dos", "para", "pra", "com", "e", "o", "a", "os", "as", "em", "no", "na"}
-# termos que os anúncios escrevem de mais de um jeito
+# termos que os anúncios escrevem de mais de um jeito (a chave pode ter mais de uma palavra)
 SINONIMOS = {
     "ps5": ["ps5", "playstation 5"], "ps4": ["ps4", "playstation 4"], "ps3": ["ps3", "playstation 3"],
     "playstation": ["playstation", "ps"], "gta": ["gta", "grand theft auto"],
     "tv": ["tv", "televisao", "smart tv"], "pc": ["pc", "computador"],
+    "sem fio": ["sem fio", "wireless"], "wireless": ["wireless", "sem fio"],
+    "fone de ouvido": ["fone de ouvido", "fone", "headphone", "headset"],
+    "notebook": ["notebook", "laptop"], "celular": ["celular", "smartphone"],
 }
+_MAX_PALAVRAS_SINONIMO = max(len(k.split()) for k in SINONIMOS)
 ROMANOS = {"1": "i", "2": "ii", "3": "iii", "4": "iv", "5": "v", "6": "vi", "7": "vii", "8": "viii", "9": "ix", "10": "x"}
 PROIBIDAS_PADRAO = ["usado", "usada", "seminovo", "seminova", "recondicionado", "recondicionada",
                     "vitrine", "mostruario", "defeito", "retirada de pecas"]
@@ -43,13 +47,25 @@ Busca = Callable[[str], list[Offer]]  # termo -> ofertas de todas as lojas
 
 
 def obrigatorias_de(busca: str) -> list[str | list[str]]:
-    """'gta 6 ps5' -> [['gta', 'grand theft auto'], ['6', 'vi'], ['ps5', 'playstation 5']]"""
+    """'gta 6 ps5' -> [['gta', 'grand theft auto'], ['6', 'vi'], ['ps5', 'playstation 5']]
+    'mouse sem fio' -> ['mouse', ['sem fio', 'wireless']]"""
+    palavras = normalize(busca).split()
     regras: list[str | list[str]] = []
-    for palavra in normalize(busca).split():
-        if palavra in PALAVRAS_IGNORADAS:
-            continue
-        alternativas = SINONIMOS.get(palavra) or ([palavra, ROMANOS[palavra]] if palavra in ROMANOS else None)
-        regras.append(alternativas or palavra)
+    i = 0
+    while i < len(palavras):
+        # tenta primeiro a expressão mais longa que tenha sinônimo ("fone de ouvido" antes de "fone")
+        for n in range(min(_MAX_PALAVRAS_SINONIMO, len(palavras) - i), 0, -1):
+            trecho = " ".join(palavras[i:i + n])
+            if trecho in SINONIMOS:
+                regras.append(SINONIMOS[trecho])
+                i += n
+                break
+        else:
+            palavra = palavras[i]
+            i += 1
+            if palavra in PALAVRAS_IGNORADAS:
+                continue
+            regras.append([palavra, ROMANOS[palavra]] if palavra in ROMANOS else palavra)
     return regras
 
 

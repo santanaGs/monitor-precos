@@ -13,9 +13,9 @@ from .test_mensagens import html_ok
 
 @pytest.fixture
 def cfg_path(tmp_path):
-    """Cópia do config.toml do repositório, com um produto extra de nome parecido."""
+    """Cópia do config.example.toml, com um produto extra de nome parecido."""
     path = tmp_path / "config.toml"
-    shutil.copyfile(ROOT / "config.toml", path)
+    shutil.copyfile(ROOT / "config.example.toml", path)
     with open(path, "a", encoding="utf-8") as f:
         f.write('\n[[produtos]]\nnome = "Teste & Cia"\nbusca = "teste"\npreco_alvo = 50.0\n'
                 'obrigatorias = ["teste"]\n')
@@ -175,6 +175,9 @@ def test_obrigatorias_automaticas():
     from monitor.novo_produto import obrigatorias_de
     assert obrigatorias_de("GTA 6 para Xbox") == [["gta", "grand theft auto"], ["6", "vi"], "xbox"]
     assert obrigatorias_de("AirPods Pro 2") == ["airpods", "pro", ["2", "ii"]]
+    assert obrigatorias_de("Mouse sem fio Logitech MX") == ["mouse", ["sem fio", "wireless"], "logitech", "mx"]
+    assert obrigatorias_de("fone de ouvido sem fio") == [
+        ["fone de ouvido", "fone", "headphone", "headset"], ["sem fio", "wireless"]]
 
 
 def test_add_fluxo_completo(conversa, cfg_path):

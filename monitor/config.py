@@ -54,6 +54,10 @@ def _checar_campos(cls, data: dict) -> None:
 def load_config(path: Path | None = None) -> Config:
     load_dotenv(ROOT / ".env")
     path = path or ROOT / "config.toml"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path.name} não encontrado. Copie o exemplo: copy config.example.toml config.toml"
+        )
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     produtos_raw = data.pop("produtos", [])
     if not produtos_raw:
