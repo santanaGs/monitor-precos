@@ -11,9 +11,10 @@ from __future__ import annotations
 import logging
 import re
 import socket
+import subprocess
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, time as hora_do_dia, timedelta
 from pathlib import Path
 
 import httpx
@@ -31,6 +32,7 @@ PORTA_TRAVA = 47831  # impede duas cópias do bot (o Telegram só aceita um leit
 PAUSA_PADRAO = timedelta(hours=24)
 PERIODO_GRAFICO = 30  # dias
 LIMITE_LEGENDA = 1024  # caracteres na legenda de uma foto no Telegram
+INTERVALO_MONITOR = timedelta(minutes=30)  # o mesmo do agendar.ps1
 MONITOR_ATRASADO = timedelta(minutes=75)  # o monitor roda a cada 30 min; mais que isso sem rodar é sinal de problema
 
 COMANDOS = {
@@ -42,6 +44,7 @@ COMANDOS = {
     "pausar": "Silencia os alertas. Ex.: /pausar 12h (padrão 24h)",
     "retomar": "Volta a enviar os alertas",
     "status": "O monitor está rodando? Como estão as lojas?",
+    "proximo": "Quando é a próxima verificação e o próximo resumo",
     "cancelar": "Cancela o /add em andamento",
     "ajuda": "Lista os comandos",
 }
@@ -181,6 +184,72 @@ def cmd_status(_args: str, db: Storage, path: Path) -> str:
     return "\n".join(linhas)
 
 
+def proxima_verificacao() -> datetime | None:
+    """Próxima execução do monitor, lida da tarefa agendada do Windows (None se não der para ler)."""
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-ScheduledTaskInfo -TaskName MonitorPrecos).NextRunTime.ToString('yyyy-MM-ddTHH:mm:ss')"],
+            capture_output=True, text=True, timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # o bot roda sem janela
+        )
+        return datetime.fromisoformat(r.stdout.strip()) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def horario_do_resumo(proxima: datetime, hora_resumo: int, ja_enviado_hoje: bool,
+                      agora: datetime | None = None) -> datetime:
+    """O resumo sai na primeira verificação a partir das `hora_resumo` horas: de hoje, ou de amanhã se já saiu.
+    `proxima` é a próxima verificação; as seguintes vêm de 30 em 30 minutos."""
+    agora = agora or datetime.now()
+    dia = agora.date() + timedelta(days=1) if ja_enviado_hoje else agora.date()
+    alvo = datetime.combine(dia, hora_do_dia(hora_resumo))
+    if proxima >= alvo:
+        return proxima
+    passos = -(-(alvo - proxima) // INTERVALO_MONITOR)  # arredonda para cima
+    return proxima + passos * INTERVALO_MONITOR
+
+
+def _quando(momento: datetime) -> str:
+    hoje = datetime.now().date()
+    if momento.date() == hoje:
+        dia = "hoje"
+    elif momento.date() == hoje + timedelta(days=1):
+        dia = "amanhã"
+    else:
+        dia = f"{momento:%d/%m}"
+    return f"{dia} às {momento:%H:%M}"
+
+
+def cmd_proximo(_args: str, db: Storage, path: Path) -> str:
+    cfg = load_config(path)
+    proxima = proxima_verificacao()
+    aproximado = proxima is None
+    if proxima is None and (status := db.ler_status()):
+        proxima = status[0] + INTERVALO_MONITOR  # sem acesso à tarefa: estima pela última execução
+    linhas = ["⏰ <b>Próximos envios</b>", ""]
+    if proxima is None:
+        return "\n".join(linhas + ["⚠️ Não consegui saber quando o monitor roda. Veja o /status."])
+
+    minutos = max(0, int((proxima - datetime.now()).total_seconds() // 60))
+    linhas.append(f"🔎 Próxima verificação: <b>{_quando(proxima)}</b>"
+                  f"{' (aprox.)' if aproximado else ''} · em {minutos} min")
+    linhas.append("<i>Os alertas chegam logo depois de uma verificação, se algum preço ficar abaixo do "
+                  "alvo ou bater um novo mínimo.</i>")
+    linhas.append("")
+    if cfg.resumo_diario:
+        ja_saiu = db.get_meta("ultimo_resumo") == datetime.now().date().isoformat()
+        resumo = horario_do_resumo(proxima, cfg.hora_resumo, ja_saiu)
+        linhas.append(f"📊 Próximo resumo diário (preços de todas as lojas): <b>{_quando(resumo)}</b>")
+    else:
+        linhas.append("📊 Resumo diário desligado no config.toml.")
+    if ate := db.pausado_ate():
+        linhas.append(f"\n⏸️ Mensagens pausadas até {ate:%d/%m %H:%M}: até lá nada é enviado (/retomar para voltar).")
+    linhas.append("\n💲 Para ver os preços agora: /precos")
+    return "\n".join(linhas)
+
+
 def cmd_add(args: str, _db: Storage, path: Path) -> Resposta:
     global _conversa
     _conversa = ConversaAdd(config_path=path, buscar=buscar_em_todas(load_config(path).lojas))
@@ -205,6 +274,7 @@ HANDLERS = {
     "retomar": cmd_retomar,
     "cancelar": cmd_cancelar,
     "status": cmd_status,
+    "proximo": cmd_proximo, "quando": cmd_proximo, "horario": cmd_proximo,
     "ajuda": cmd_ajuda, "start": cmd_ajuda, "help": cmd_ajuda,
 }
 

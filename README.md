@@ -96,6 +96,7 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 |---|---|
 | `/precos` | melhor preço atual de cada produto, por loja |
 | `/status` | quando foi a última verificação e como está cada loja (avisa se o monitor parou) |
+| `/proximo` | horário da próxima verificação e do próximo resumo diário (também `/quando`) |
 | `/grafico gta 7` | gráfico do histórico de preços por loja, com o alvo marcado (dias opcional, padrão 30) |
 | `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |

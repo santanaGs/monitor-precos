@@ -280,3 +280,40 @@ def test_status(db, cfg_path, monkeypatch):
     db.set_meta("status_execucao", '{"quando": "%s", "lojas": {}}' % velho)
     texto = _r("/status", db, cfg_path)
     assert "⚠️ Última verificação" in texto and "há 3h00" in texto and "PC pode ter ficado desligado" in texto
+
+
+# ---------------------------------------------------------------- /proximo
+
+
+def test_horario_do_resumo():
+    agora = datetime(2026, 12, 1, 17, 51)
+    proxima = datetime(2026, 12, 1, 18, 5)
+    # já saiu hoje: amanhã, na primeira verificação depois das 9h
+    assert bot.horario_do_resumo(proxima, 9, True, agora) == datetime(2026, 12, 2, 9, 5)
+    # ainda não saiu e já passou das 9h: sai na próxima verificação
+    assert bot.horario_do_resumo(proxima, 9, False, agora) == proxima
+    # de madrugada: hoje às 9h e pouco
+    cedo = datetime(2026, 12, 1, 6, 10)
+    assert bot.horario_do_resumo(datetime(2026, 12, 1, 6, 35), 9, False, cedo) == datetime(2026, 12, 1, 9, 5)
+    # verificação cai exatamente às 9h
+    assert bot.horario_do_resumo(datetime(2026, 12, 1, 8, 0), 9, False, cedo) == datetime(2026, 12, 1, 9, 0)
+
+
+def test_proximo(db, cfg_path, monkeypatch):
+    daqui_a_pouco = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=12)
+    monkeypatch.setattr(bot, "proxima_verificacao", lambda: daqui_a_pouco)
+    db.set_meta("ultimo_resumo", datetime.now().date().isoformat())
+    texto = _r("/proximo", db, cfg_path)
+    html_ok(texto)
+    assert f"Próxima verificação: <b>" in texto and f"{daqui_a_pouco:%H:%M}" in texto
+    assert "Próximo resumo diário" in texto and "amanhã" in texto
+    assert "aprox." not in texto
+
+    # sem acesso à tarefa agendada: estima pela última execução
+    monkeypatch.setattr(bot, "proxima_verificacao", lambda: None)
+    assert "Não consegui saber" in _r("/quando", db, cfg_path)
+    db.salvar_status({})
+    assert "(aprox.)" in _r("/quando", db, cfg_path)
+
+    db.pausar(datetime.now() + timedelta(hours=2))
+    assert "pausadas" in _r("/proximo", db, cfg_path)
