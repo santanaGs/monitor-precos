@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import re
 
 import httpx
@@ -21,6 +22,40 @@ class LojaDesativada(Exception):
 
 def http_client() -> httpx.Client:
     return httpx.Client(headers=HEADERS, follow_redirects=True, timeout=30)
+
+
+# Lojas que só mostram os produtos depois do JavaScript usam um Chromium comum (sem nenhum disfarce).
+# Um único navegador por execução, reaproveitado por todas as buscas: abrir o Chromium leva segundos.
+_navegador = None
+
+
+def baixar_com_navegador(url: str, esperar: str) -> str:
+    """HTML da página depois que o seletor `esperar` (os cartões de produto) aparece."""
+    global _navegador
+    if _navegador is None:
+        from playwright.sync_api import sync_playwright
+
+        pw = sync_playwright().start()
+        _navegador = (pw, pw.chromium.launch(headless=True))
+    page = _navegador[1].new_page(user_agent=USER_AGENT, locale="pt-BR", viewport={"width": 1366, "height": 900})
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_selector(esperar, timeout=20000)
+        return page.content()
+    finally:
+        page.close()
+
+
+def fechar_navegador() -> None:
+    global _navegador
+    if _navegador:
+        pw, browser = _navegador
+        _navegador = None
+        browser.close()
+        pw.stop()
+
+
+atexit.register(fechar_navegador)  # não faz nada se o navegador não foi aberto
 
 
 def parse_brl(texto: str) -> float | None:

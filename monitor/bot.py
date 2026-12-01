@@ -31,6 +31,7 @@ PORTA_TRAVA = 47831  # impede duas cópias do bot (o Telegram só aceita um leit
 PAUSA_PADRAO = timedelta(hours=24)
 PERIODO_GRAFICO = 30  # dias
 LIMITE_LEGENDA = 1024  # caracteres na legenda de uma foto no Telegram
+MONITOR_ATRASADO = timedelta(minutes=75)  # o monitor roda a cada 30 min; mais que isso sem rodar é sinal de problema
 
 COMANDOS = {
     "precos": "Melhor preço atual de cada produto",
@@ -40,6 +41,7 @@ COMANDOS = {
     "remover": "Para de monitorar um produto. Ex.: /remover gta",
     "pausar": "Silencia os alertas. Ex.: /pausar 12h (padrão 24h)",
     "retomar": "Volta a enviar os alertas",
+    "status": "O monitor está rodando? Como estão as lojas?",
     "cancelar": "Cancela o /add em andamento",
     "ajuda": "Lista os comandos",
 }
@@ -133,6 +135,52 @@ def cmd_grafico(args: str, db: Storage, path: Path) -> Resposta:
     return Resposta(grafico.legenda(produto, serie, dias), foto=png)
 
 
+def _ha_quanto(momento: datetime) -> str:
+    minutos = int((datetime.now() - momento).total_seconds() // 60)
+    if minutos < 1:
+        return "agora há pouco"
+    if minutos < 60:
+        return f"há {minutos} min"
+    if minutos < 48 * 60:
+        return f"há {minutos // 60}h{minutos % 60:02d}"
+    return f"há {minutos // (24 * 60)} dias"
+
+
+def cmd_status(_args: str, db: Storage, path: Path) -> str:
+    from .scrapers import nome_loja
+
+    cfg = load_config(path)
+    linhas = ["🩺 <b>Status do monitor</b>", ""]
+    status = db.ler_status()
+    if not status:
+        linhas.append("⚠️ O monitor ainda não rodou nenhuma vez (ou rodou só em teste).")
+    else:
+        quando, lojas = status
+        atrasado = datetime.now() - quando > MONITOR_ATRASADO
+        linhas.append(f"{'⚠️' if atrasado else '✅'} Última verificação: {quando:%d/%m %H:%M} ({_ha_quanto(quando)})")
+        if atrasado:
+            linhas.append("<i>Era para rodar a cada 30 min. O PC pode ter ficado desligado ou em suspensão, "
+                          "ou a tarefa MonitorPrecos parou.</i>")
+        linhas += ["", "🏪 <b>Lojas</b> (na última verificação)"]
+        for chave in cfg.lojas:
+            st = lojas.get(chave)
+            nome = esc(nome_loja(chave))
+            if not st:
+                linhas.append(f"▫️ {nome}: ainda não verificada")
+            elif st["desativada"]:
+                linhas.append(f"⏸️ {nome}: desativada (faltam credenciais)")
+            elif st["erros"]:
+                linhas.append(f"❌ {nome}: erro em {len(st['erros'])} busca(s) · {esc(st['erros'][0])}")
+            elif not st["anuncios"]:
+                linhas.append(f"⚠️ {nome}: nenhum anúncio (o site pode ter mudado)")
+            else:
+                linhas.append(f"✅ {nome}: {st['anuncios']} anúncios")
+    linhas += ["", f"📦 Produtos monitorados: {len(cfg.produtos)}"]
+    ate = db.pausado_ate()
+    linhas.append(f"⏸️ Alertas pausados até {ate:%d/%m %H:%M}" if ate else "🔔 Alertas ligados")
+    return "\n".join(linhas)
+
+
 def cmd_add(args: str, _db: Storage, path: Path) -> Resposta:
     global _conversa
     _conversa = ConversaAdd(config_path=path, buscar=buscar_em_todas(load_config(path).lojas))
@@ -156,6 +204,7 @@ HANDLERS = {
     "pausar": cmd_pausar,
     "retomar": cmd_retomar,
     "cancelar": cmd_cancelar,
+    "status": cmd_status,
     "ajuda": cmd_ajuda, "start": cmd_ajuda, "help": cmd_ajuda,
 }
 

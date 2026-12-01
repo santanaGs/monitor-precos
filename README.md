@@ -16,8 +16,11 @@ O exemplo (`config.example.toml`) monitora um **Nintendo Switch OLED** e o **GTA
 |---|---|---|
 | Kabum | JSON da página de busca | ✅ |
 | Amazon.com.br | navegador headless (Playwright) | ✅ |
+| Carrefour | HTML da página de busca | ✅ só preço à vista/PIX (o parcelamento sem juros dele vale só no cartão da loja) |
+| Americanas | navegador headless (Playwright) | ✅ |
 | Mercado Livre | API oficial (precisa de credenciais grátis) | opcional |
-| Magazine Luiza / Casas Bahia | bloqueiam acesso automatizado (HTTP 403) | ❌ não incluídas |
+| Magazine Luiza, Casas Bahia, Pichau, Terabyte, Extra | bloqueiam acesso automatizado (HTTP 403) | ❌ não incluídas |
+| Fast Shop | poucos resultados e preços ambíguos na busca | ❌ não incluída |
 
 ## Instalação
 Requisitos: Windows e [Python 3.11+](https://www.python.org/downloads/).
@@ -87,6 +90,7 @@ O `agendar.bat` também liga um bot que responde na hora, rodando em segundo pla
 | Comando | O que faz |
 |---|---|
 | `/precos` | melhor preço atual de cada produto, por loja |
+| `/status` | quando foi a última verificação e como está cada loja (avisa se o monitor parou) |
 | `/grafico gta 7` | gráfico do histórico de preços por loja, com o alvo marcado (dias opcional, padrão 30) |
 | `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |

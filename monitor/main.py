@@ -58,19 +58,27 @@ def setup_logging(nome_arquivo: str = "monitor.log") -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def coletar(produto: Produto, lojas: list[str]) -> tuple[list[Offer], list[str]]:
+def coletar(
+    produto: Produto, lojas: list[str], status: dict[str, dict] | None = None
+) -> tuple[list[Offer], list[str]]:
+    """Busca o produto nas lojas. `status` acumula, por loja, o que aconteceu (para o /status do bot)."""
     ofertas: list[Offer] = []
     problemas: list[str] = []
+    status = {} if status is None else status
     for loja in lojas:
+        st = status.setdefault(loja, {"anuncios": 0, "erros": [], "desativada": None})
         try:
             brutas = get_scraper(loja)(produto.busca)
         except LojaDesativada as e:
             log.info("%s", e)
+            st["desativada"] = str(e)
             continue
         except Exception as e:  # uma loja com problema não derruba as outras
             log.exception("Falha na loja %s (%s)", loja, produto.nome)
             problemas.append(f"{loja}: {type(e).__name__}")
+            st["erros"].append(f"{produto.nome}: {type(e).__name__}")
             continue
+        st["anuncios"] += len(brutas)
         validas = [
             replace(o, produto=produto.nome, preco=preco)
             for o in brutas
@@ -124,10 +132,11 @@ def executar(cfg: Config, dry_run: bool) -> int:
 
     total = 0
     problemas: dict[str, list[str]] = {}
+    status_lojas: dict[str, dict] = {}
     try:
         for produto in cfg.produtos:
             menor_anterior = db.menor_preco_historico(produto.nome)
-            ofertas, problemas[produto.nome] = coletar(produto, cfg.lojas)
+            ofertas, problemas[produto.nome] = coletar(produto, cfg.lojas, status_lojas)
             total += len(ofertas)
             if not ofertas:
                 continue
@@ -150,6 +159,9 @@ def executar(cfg: Config, dry_run: bool) -> int:
                 log.info("[dry-run] %d ofertas de %s não foram gravadas", len(ofertas), produto.nome)
             else:
                 db.salvar(ofertas)
+
+        if not dry_run:
+            db.salvar_status(status_lojas)
 
         hoje = date.today().isoformat()
         if cfg.resumo_diario and datetime.now().hour >= cfg.hora_resumo and db.get_meta("ultimo_resumo") != hoje:

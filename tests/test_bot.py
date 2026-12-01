@@ -122,7 +122,7 @@ def test_monitor_respeita_pausa(tmp_path, monkeypatch, gta):
     enviados = []
     monkeypatch.setattr(main, "send_telegram", lambda *a, **k: enviados.append(a[2]) or True)
     barato = Offer(loja="Amazon", titulo="t", url="https://a/1", preco_pix=200.0, preco=200.0, produto=gta.nome)
-    monkeypatch.setattr(main, "coletar", lambda produto, lojas: ([barato], []))
+    monkeypatch.setattr(main, "coletar", lambda produto, lojas, status=None: ([barato], []))
     cfg = Config(produtos=[gta], lojas=[], resumo_diario=False, telegram_token="x", telegram_chat_id="1",
                  db_path=tmp_path / "p.db")
 
@@ -225,3 +225,58 @@ def test_add_cancelar_e_erros(conversa, cfg_path):
     assert "Não entendi" in conversa("350").texto   # conversa acabou
     assert cfg_path.read_text(encoding="utf-8") == antes
     assert "nada em andamento" in conversa("/cancelar").texto
+
+
+# ---------------------------------------------------------------- /status
+
+
+def test_coletar_registra_status_por_loja(monkeypatch, gta, switch):
+    from monitor import main
+    from monitor.scrapers.base import LojaDesativada
+
+    def scraper(loja):
+        def buscar(termo):
+            if loja == "quebrada":
+                raise TimeoutError()
+            if loja == "desligada":
+                raise LojaDesativada("faltam credenciais")
+            if loja == "vazia":
+                return []
+            return [Offer(loja="Boa", titulo="Grand Theft Auto VI PS5", url="u", preco_pix=400.0)]
+        return buscar
+
+    monkeypatch.setattr(main, "get_scraper", scraper)
+    status = {}
+    for produto in (gta, switch):
+        main.coletar(produto, ["boa", "quebrada", "desligada", "vazia"], status)
+    assert status["boa"] == {"anuncios": 2, "erros": [], "desativada": None}
+    assert status["quebrada"]["erros"] == ["GTA 6 (PS5, mídia física): TimeoutError",
+                                           "Nintendo Switch OLED: TimeoutError"]
+    assert status["desligada"]["desativada"] == "faltam credenciais"
+    assert status["vazia"]["anuncios"] == 0
+
+
+def test_status(db, cfg_path, monkeypatch):
+    assert "ainda não rodou" in _r("/status", db, cfg_path)
+
+    db.salvar_status({
+        "kabum": {"anuncios": 247, "erros": [], "desativada": None},
+        "amazon": {"anuncios": 0, "erros": ["GTA: TimeoutError"], "desativada": None},
+        "carrefour": {"anuncios": 0, "erros": [], "desativada": None},
+        "mercadolivre": {"anuncios": 0, "erros": [], "desativada": "sem credenciais"},
+    })
+    texto = _r("/status", db, cfg_path)
+    html_ok(texto)
+    assert "✅ Última verificação" in texto and "agora há pouco" in texto
+    assert "✅ Kabum: 247 anúncios" in texto
+    assert "❌ Amazon: erro em 1 busca(s)" in texto
+    assert "⚠️ Carrefour: nenhum anúncio" in texto
+    assert "⏸️ Mercado Livre: desativada" in texto
+    assert "▫️ Americanas: ainda não verificada" in texto
+    assert "🔔 Alertas ligados" in texto
+
+    # monitor parado há 3 horas
+    velho = (datetime.now() - timedelta(hours=3)).isoformat()
+    db.set_meta("status_execucao", '{"quando": "%s", "lojas": {}}' % velho)
+    texto = _r("/status", db, cfg_path)
+    assert "⚠️ Última verificação" in texto and "há 3h00" in texto and "PC pode ter ficado desligado" in texto

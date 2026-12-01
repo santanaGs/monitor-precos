@@ -14,8 +14,9 @@ resumo_diario = true
 hora_resumo = 9
 
 # Lojas ativas. "mercadolivre" só funciona com ML_CLIENT_ID/ML_CLIENT_SECRET no .env.
-# Magazine Luiza e Casas Bahia bloqueiam acesso automatizado (HTTP 403) e não estão incluídas.
-lojas = ["kabum", "amazon", "mercadolivre"]
+# Magazine Luiza, Casas Bahia, Pichau, Terabyte e Extra bloqueiam acesso automatizado (HTTP 403).
+# Carrefour: o parcelamento sem juros vale só no cartão da loja, então ele entra só com o preço à vista/PIX.
+lojas = ["kabum", "amazon", "carrefour", "americanas", "mercadolivre"]
 
 
 # ============================================================

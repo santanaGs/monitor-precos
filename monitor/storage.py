@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -115,6 +116,17 @@ class Storage:
             return []
         # uma execução leva segundos; 15 min de margem pega a coleta inteira sem misturar com a anterior
         return self.menor_por_loja(produto, datetime.fromisoformat(ultima) - timedelta(minutes=15))
+
+    def salvar_status(self, lojas: dict[str, dict]) -> None:
+        """Resultado da última execução do monitor, por loja (lido pelo /status do bot)."""
+        self.set_meta("status_execucao", json.dumps({"quando": datetime.now().isoformat(), "lojas": lojas}))
+
+    def ler_status(self) -> tuple[datetime, dict[str, dict]] | None:
+        bruto = self.get_meta("status_execucao")
+        if not bruto:
+            return None
+        dados = json.loads(bruto)
+        return datetime.fromisoformat(dados["quando"]), dados["lojas"]
 
     def pausado_ate(self) -> datetime | None:
         valor = self.get_meta("pausado_ate")

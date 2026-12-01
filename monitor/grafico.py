@@ -20,8 +20,9 @@ SUPERFICIE, TINTA, TINTA_2 = "#ffffff", "#191919", "#666666"
 GRADE, EIXO = "#e7e7e7", "#c2c2c2"
 FONTE = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 # cor fixa por loja (a cor segue a loja, nunca a posição); validada para daltonismo no fundo claro
-CORES_LOJA = {"Amazon": "#257de0", "Kabum": "#f47230", "Mercado Livre": "#00b894"}
-CORES_EXTRAS = ["#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+CORES_LOJA = {"Amazon": "#257de0", "Kabum": "#f47230", "Mercado Livre": "#00b894",
+              "Carrefour": "#f2a600", "Americanas": "#ee7fac"}
+CORES_EXTRAS = ["#008a17", "#6a4ce2", "#ec4647"]
 
 Serie = dict[str, list[tuple[datetime, float]]]
 
