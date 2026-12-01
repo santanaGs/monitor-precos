@@ -108,6 +108,15 @@ def decidir_alertas(
     return alertas[:MAX_ALERTAS_POR_PRODUTO]
 
 
+def menores_por_loja(ofertas: list[Offer]) -> list[tuple[str, float, str]]:
+    """Oferta mais barata de cada loja, da mais barata para a mais cara: (loja, preço, url)."""
+    melhores: dict[str, Offer] = {}
+    for o in ofertas:
+        if o.loja not in melhores or o.preco < melhores[o.loja].preco:
+            melhores[o.loja] = o
+    return [(o.loja, o.preco, o.url) for o in sorted(melhores.values(), key=lambda o: o.preco)]
+
+
 def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> str:
     desde = datetime.now() - timedelta(hours=24)
     blocos = [
@@ -133,11 +142,13 @@ def executar(cfg: Config, dry_run: bool) -> int:
     total = 0
     problemas: dict[str, list[str]] = {}
     status_lojas: dict[str, dict] = {}
+    blocos: list[mensagens.Bloco] = []  # menores preços desta verificação (enviar_toda_verificacao)
     try:
         for produto in cfg.produtos:
             menor_anterior = db.menor_preco_historico(produto.nome)
             ofertas, problemas[produto.nome] = coletar(produto, cfg.lojas, status_lojas)
             total += len(ofertas)
+            blocos.append((produto, menores_por_loja(ofertas), menor_anterior, problemas[produto.nome]))
             if not ofertas:
                 continue
             melhor = min(ofertas, key=lambda o: o.preco)
@@ -162,6 +173,10 @@ def executar(cfg: Config, dry_run: bool) -> int:
 
         if not dry_run:
             db.salvar_status(status_lojas)
+
+        if cfg.enviar_toda_verificacao:
+            enviar(mensagens.resumo(blocos, titulo="🔎 <b>Menores preços agora</b>",
+                                    vazio="Nenhuma oferta encontrada nesta verificação."))
 
         hoje = date.today().isoformat()
         if cfg.resumo_diario and datetime.now().hour >= cfg.hora_resumo and db.get_meta("ultimo_resumo") != hoje:

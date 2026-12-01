@@ -8,7 +8,7 @@ Para cada produto que você configurar, o monitor:
 - guarda o histórico de preços em `precos.db` (SQLite);
 - avisa no Telegram quando o preço fica **igual ou abaixo do seu preço alvo**, ou quando aparece um **novo menor preço histórico**.
 
-Também manda um **resumo diário** com o menor preço de cada produto em cada loja.
+Também manda um **resumo diário** com o menor preço de cada produto em cada loja. Se quiser receber esses menores preços **a cada verificação**, mesmo sem mudança, use `enviar_toda_verificacao = true` no `config.toml`.
 
 O exemplo (`config.example.toml`) monitora um **Nintendo Switch OLED** e o **GTA 6 para PS5**. Troque pelos produtos que você quiser, no arquivo ou pelo Telegram (`/add`).
 

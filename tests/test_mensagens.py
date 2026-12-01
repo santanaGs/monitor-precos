@@ -69,3 +69,15 @@ def test_resumo(switch, gta):
     assert "🥇" in msg and "faltam R$ 226,88" in msg
     assert "R$ 20,00 abaixo" in msg
     assert "Nenhuma oferta" in msg and "⚠️" in msg
+
+
+def test_menores_por_loja():
+    from monitor.main import menores_por_loja
+    from monitor.models import Offer
+    from datetime import datetime
+
+    def of(loja, preco, url):
+        return Offer(loja, "x", url, preco, None, None, None, datetime.now(), preco=preco)
+
+    r = menores_por_loja([of("Kabum", 500, "k1"), of("Amazon", 450, "a1"), of("Kabum", 400, "k2")])
+    assert r == [("Kabum", 400, "k2"), ("Amazon", 450, "a1")]

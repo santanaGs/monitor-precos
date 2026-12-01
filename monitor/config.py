@@ -38,6 +38,7 @@ class Config:
     produtos: list[Produto]
     horas_antispam: int = 24
     resumo_diario: bool = True
+    enviar_toda_verificacao: bool = False
     hora_resumo: int = 9
     lojas: list[str] = field(default_factory=lambda: ["kabum", "amazon"])
     telegram_token: str | None = None
