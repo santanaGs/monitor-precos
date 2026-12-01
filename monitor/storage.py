@@ -11,14 +11,15 @@ CREATE TABLE IF NOT EXISTS precos (
     id INTEGER PRIMARY KEY,
     loja TEXT NOT NULL,
     titulo TEXT NOT NULL,
-    preco REAL NOT NULL,          -- total parcelado sem juros
+    preco REAL NOT NULL,          -- preço comparado com o alvo (à vista ou parcelado, conforme o produto)
     parcelas INTEGER,
     preco_pix REAL,
     url TEXT NOT NULL,
     vendedor TEXT,
-    coletado_em TEXT NOT NULL
+    coletado_em TEXT NOT NULL,
+    produto TEXT,
+    preco_parcelado REAL
 );
-CREATE INDEX IF NOT EXISTS idx_precos_loja ON precos(loja, coletado_em);
 CREATE TABLE IF NOT EXISTS alertas_enviados (
     id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,
@@ -28,25 +29,40 @@ CREATE TABLE IF NOT EXISTS alertas_enviados (
 CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
 """
 
+# Bancos criados quando o monitor só acompanhava o Switch OLED (preço parcelado)
+PRODUTO_LEGADO = "Nintendo Switch OLED"
+
 
 class Storage:
     def __init__(self, path: Path):
         self.conn = sqlite3.connect(path)
         self.conn.executescript(SCHEMA)
+        self._migrar()
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_precos_produto ON precos(produto, coletado_em)")
+
+    def _migrar(self) -> None:
+        colunas = {r[1] for r in self.conn.execute("PRAGMA table_info(precos)")}
+        if "produto" not in colunas:
+            self.conn.execute("ALTER TABLE precos ADD COLUMN produto TEXT")
+        if "preco_parcelado" not in colunas:
+            self.conn.execute("ALTER TABLE precos ADD COLUMN preco_parcelado REAL")
+        self.conn.execute(
+            "UPDATE precos SET produto=?, preco_parcelado=preco WHERE produto IS NULL", (PRODUTO_LEGADO,)
+        )
+        self.conn.commit()
 
     def close(self) -> None:
         self.conn.close()
 
-    def menor_preco_historico(self) -> float | None:
-        row = self.conn.execute("SELECT MIN(preco) FROM precos").fetchone()
-        return row[0]
+    def menor_preco_historico(self, produto: str) -> float | None:
+        return self.conn.execute("SELECT MIN(preco) FROM precos WHERE produto=?", (produto,)).fetchone()[0]
 
     def salvar(self, offers: list[Offer]) -> None:
         self.conn.executemany(
-            "INSERT INTO precos (loja, titulo, preco, parcelas, preco_pix, url, vendedor, coletado_em)"
-            " VALUES (?,?,?,?,?,?,?,?)",
-            [(o.loja, o.titulo, o.preco, o.parcelas, o.preco_pix, o.url, o.vendedor, o.coletado_em.isoformat())
-             for o in offers],
+            "INSERT INTO precos (produto, loja, titulo, preco, preco_pix, preco_parcelado, parcelas, url,"
+            " vendedor, coletado_em) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [(o.produto, o.loja, o.titulo, o.preco, o.preco_pix, o.preco_parcelado, o.parcelas, o.url,
+              o.vendedor, o.coletado_em.isoformat()) for o in offers],
         )
         self.conn.commit()
 
@@ -65,17 +81,19 @@ class Storage:
         )
         self.conn.commit()
 
-    def menor_por_loja(self, desde: datetime) -> list[tuple[str, float, str]]:
-        """Menor preço de cada loja coletado desde `desde`: (loja, preco, url)."""
+    def menor_por_loja(self, produto: str, desde: datetime) -> list[tuple[str, float, str]]:
+        """Menor preço de cada loja para o produto, coletado desde `desde`: (loja, preco, url)."""
+        d = desde.isoformat()
         return self.conn.execute(
             """
             SELECT p.loja, p.preco, p.url FROM precos p
-            JOIN (SELECT loja, MIN(preco) AS mp FROM precos WHERE coletado_em>=? GROUP BY loja) m
+            JOIN (SELECT loja, MIN(preco) AS mp FROM precos
+                  WHERE produto=? AND coletado_em>=? GROUP BY loja) m
               ON p.loja=m.loja AND p.preco=m.mp
-            WHERE p.coletado_em>=?
+            WHERE p.produto=? AND p.coletado_em>=?
             GROUP BY p.loja ORDER BY p.preco
             """,
-            (desde.isoformat(), desde.isoformat()),
+            (produto, d, produto, d),
         ).fetchall()
 
     def get_meta(self, chave: str) -> str | None:

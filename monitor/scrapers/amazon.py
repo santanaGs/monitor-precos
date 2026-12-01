@@ -41,19 +41,18 @@ def parse(html: str) -> list[Offer]:
         # o preço em destaque é o à vista; o parcelado vem em "em até 12x de R$ 152,24 sem juros"
         texto = r.text()
         parc = parse_parcelamento(texto) if "sem juros" in texto else None
-        if preco_pix is None or not parc:
+        if preco_pix is None:
             continue
-        n, valor = parc
         oferta = Offer(
             loja=LOJA,
             titulo=limpa(h2.text()),
-            preco=round(n * valor, 2),
-            parcelas=n,
-            preco_pix=preco_pix,
             url=f"https://www.amazon.com.br/dp/{asin}",
+            preco_pix=preco_pix,
+            preco_parcelado=round(parc[0] * parc[1], 2) if parc else None,
+            parcelas=parc[0] if parc else None,
         )
         # o mesmo ASIN pode aparecer como patrocinado e orgânico
-        if asin not in vistos or oferta.preco < vistos[asin].preco:
+        if asin not in vistos or oferta.preco_pix < vistos[asin].preco_pix:
             vistos[asin] = oferta
     return list(vistos.values())
 

@@ -32,20 +32,19 @@ def buscar(termo: str, paginas: int = 2) -> list[Offer]:
                     continue
                 # price = preço parcelado sem juros; priceWithDiscount = à vista (PIX)
                 preco = it.get("price")
+                if not preco:
+                    continue
+                parcelado, n = None, None
                 parc = parse_parcelamento(it.get("maxInstallment") or "")
-                if not preco or not parc:
-                    continue
-                n, valor = parc
-                if n * valor > preco * 1.01:  # parcelas somam mais que o preço: tem juros
-                    log.debug("Parcelamento com juros, ignorado: %s", it["name"])
-                    continue
+                if parc and parc[0] * parc[1] <= preco * 1.01:  # se as parcelas somam mais, tem juros
+                    parcelado, n = float(preco), parc[0]
                 ofertas.append(Offer(
                     loja=LOJA,
                     titulo=limpa(it["name"]),
-                    preco=float(preco),
-                    parcelas=n,
-                    preco_pix=float(it.get("priceWithDiscount") or preco),
                     url=f"https://www.kabum.com.br/produto/{it['code']}/{it.get('friendlyName', '')}",
+                    preco_pix=float(it.get("priceWithDiscount") or preco),
+                    preco_parcelado=parcelado,
+                    parcelas=n,
                     vendedor=it.get("sellerName"),
                 ))
             if not (catalogo.get("pagination") or {}).get("next"):

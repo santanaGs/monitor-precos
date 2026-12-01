@@ -45,13 +45,13 @@ def run_cli(buscar) -> None:
     import sys
 
     from ..config import load_config
-    from ..filters import is_switch_oled
+    from ..filters import oferta_valida
 
     sys.stdout.reconfigure(encoding="utf-8")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    cfg = load_config()
-    ofertas = buscar(cfg.busca)
-    print(f"{len(ofertas)} ofertas brutas")
-    for o in sorted(ofertas, key=lambda o: o.preco):
-        ok = is_switch_oled(o.titulo, o.preco, cfg.obrigatorias, cfg.proibidas, cfg.preco_min, cfg.preco_max)
-        print(("OK   " if ok else "skip ") + str(o))
+    for produto in load_config().produtos:
+        ofertas = buscar(produto.busca)
+        print(f"\n=== {produto.nome} ({produto.descricao_preco}): {len(ofertas)} ofertas brutas")
+        for o in sorted(ofertas, key=lambda o: o.preco_pix or 0):
+            ok = oferta_valida(o.titulo, o.preco_por_tipo(produto.tipo_preco), produto)
+            print(("OK   " if ok else "skip ") + str(o))

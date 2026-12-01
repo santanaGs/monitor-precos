@@ -47,14 +47,13 @@ def buscar(termo: str) -> list[Offer]:
             if it.get("condition") != "new" or not it.get("price"):
                 continue
             inst = it.get("installments") or {}
-            if not inst.get("quantity") or inst.get("rate", 1) != 0:  # rate 0 = sem juros
-                continue
+            sem_juros = bool(inst.get("quantity")) and inst.get("rate", 1) == 0  # rate 0 = sem juros
             ofertas.append(Offer(
                 loja=LOJA,
                 titulo=limpa(it["title"]),
-                preco=round(inst["quantity"] * inst["amount"], 2),
-                parcelas=int(inst["quantity"]),
                 preco_pix=float(it["price"]),
+                preco_parcelado=round(inst["quantity"] * inst["amount"], 2) if sem_juros else None,
+                parcelas=int(inst["quantity"]) if sem_juros else None,
                 url=it.get("permalink", ""),
                 vendedor=(it.get("seller") or {}).get("nickname"),
             ))

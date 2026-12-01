@@ -3,8 +3,6 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .models import Offer
-
 
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKD", text)
@@ -17,24 +15,20 @@ def _has_term(title: str, term: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", title) is not None
 
 
-def is_switch_oled(
-    titulo: str,
-    preco: float,
-    obrigatorias: list[str],
-    proibidas: list[str],
-    preco_min: float,
-    preco_max: float,
-) -> bool:
+def _tem_obrigatoria(title: str, regra: str | list[str]) -> bool:
+    """Uma regra é um termo, ou uma lista de alternativas (basta uma)."""
+    alternativas = [regra] if isinstance(regra, str) else regra
+    return any(_has_term(title, t) for t in alternativas)
+
+
+def titulo_valido(titulo: str, obrigatorias: list, proibidas: list[str]) -> bool:
     t = normalize(titulo)
-    if not all(_has_term(t, w) for w in obrigatorias):
+    if not all(_tem_obrigatoria(t, r) for r in obrigatorias):
         return False
-    if any(_has_term(t, w) for w in proibidas):
-        return False
-    return preco_min <= preco <= preco_max
+    return not any(_has_term(t, w) for w in proibidas)
 
 
-def filter_offers(offers: list[Offer], cfg) -> list[Offer]:
-    return [
-        o for o in offers
-        if is_switch_oled(o.titulo, o.preco, cfg.obrigatorias, cfg.proibidas, cfg.preco_min, cfg.preco_max)
-    ]
+def oferta_valida(titulo: str, preco: float | None, produto) -> bool:
+    if preco is None or not (produto.preco_min <= preco <= produto.preco_max):
+        return False
+    return titulo_valido(titulo, produto.obrigatorias, produto.proibidas)

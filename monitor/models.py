@@ -8,18 +8,29 @@ from datetime import datetime
 class Offer:
     loja: str
     titulo: str
-    preco: float  # total parcelado SEM JUROS: é o valor comparado com o preço alvo
     url: str
+    preco_pix: float | None = None  # preço à vista / PIX
+    preco_parcelado: float | None = None  # total parcelado SEM JUROS (None se não houver)
     parcelas: int | None = None  # número máximo de parcelas sem juros
-    preco_pix: float | None = None  # preço à vista (só informativo)
     vendedor: str | None = None
     coletado_em: datetime = field(default_factory=datetime.now)
+    # preenchidos pelo main, conforme o produto pesquisado
+    produto: str = ""
+    preco: float = 0.0  # o preço comparado com o alvo (à vista ou parcelado, conforme o produto)
+
+    def preco_por_tipo(self, tipo: str) -> float | None:
+        return self.preco_parcelado if tipo == "parcelado" else self.preco_pix
 
     @property
     def valor_parcela(self) -> float | None:
-        return self.preco / self.parcelas if self.parcelas else None
+        if self.preco_parcelado and self.parcelas:
+            return self.preco_parcelado / self.parcelas
+        return None
 
     def __str__(self) -> str:
-        parc = f" ({self.parcelas}x sem juros)" if self.parcelas else ""
-        pix = f" | PIX R$ {self.preco_pix:,.2f}" if self.preco_pix else ""
-        return f"[{self.loja}] R$ {self.preco:,.2f}{parc}{pix} - {self.titulo[:70]} ({self.url})"
+        partes = []
+        if self.preco_pix:
+            partes.append(f"PIX R$ {self.preco_pix:,.2f}")
+        if self.preco_parcelado:
+            partes.append(f"{self.parcelas}x s/ juros R$ {self.preco_parcelado:,.2f}")
+        return f"[{self.loja}] {' | '.join(partes)} - {self.titulo[:70]} ({self.url})"

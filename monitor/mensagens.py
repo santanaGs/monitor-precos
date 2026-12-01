@@ -1,0 +1,103 @@
+"""Textos das mensagens do Telegram (HTML)."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from .config import Produto
+from .models import Offer
+from .notifier import esc, fmt_brl, link
+
+MAX_TITULO = 90
+
+
+def _titulo(o: Offer) -> str:
+    t = o.titulo if len(o.titulo) <= MAX_TITULO else o.titulo[: MAX_TITULO - 1].rstrip() + "…"
+    return esc(t)
+
+
+def _linhas_preco(o: Offer, produto: Produto) -> list[str]:
+    """Preço comparado em destaque; o outro tipo de preço logo abaixo, como alternativa."""
+    parcelado = (
+        f"{fmt_brl(o.preco_parcelado)} em {o.parcelas}x de {fmt_brl(o.valor_parcela)} sem juros"
+        if o.preco_parcelado and o.parcelas else None
+    )
+    pix = f"{fmt_brl(o.preco_pix)} no PIX" if o.preco_pix else None
+    if produto.tipo_preco == "parcelado":
+        linhas = [f"💳 <b>{parcelado}</b>"]
+        if pix and o.preco_pix < o.preco - 0.01:
+            linhas.append(f"💰 ou {pix}")
+    else:
+        linhas = [f"💰 <b>{pix}</b>"]
+        if parcelado:
+            linhas.append(f"💳 ou {parcelado}")
+    return linhas
+
+
+def _linha_alvo(preco: float, produto: Produto) -> str:
+    dif = preco - produto.preco_alvo
+    if dif <= 0:
+        return f"🎯 Alvo {fmt_brl(produto.preco_alvo)} · <b>{fmt_brl(-dif)} abaixo</b> ✅"
+    return f"🎯 Alvo {fmt_brl(produto.preco_alvo)} · faltam {fmt_brl(dif)}"
+
+
+def _pct(novo: float, antigo: float) -> str:
+    return f"{(novo - antigo) / antigo * 100:+.1f}%".replace(".", ",").replace("-", "−")
+
+
+def alerta(o: Offer, produto: Produto, motivo: str, menor_anterior: float | None) -> str:
+    """motivo: 'alvo' (ficou abaixo do preço alvo) ou 'minimo' (novo menor preço histórico)."""
+    cabecalho = "🔥 <b>PREÇO ABAIXO DO ALVO!</b>" if motivo == "alvo" else "📉 <b>NOVO MENOR PREÇO</b>"
+    linhas = [cabecalho, f"🛒 <b>{esc(produto.nome)}</b>", ""]
+    linhas += _linhas_preco(o, produto)
+    linhas.append(_linha_alvo(o.preco, produto))
+    if menor_anterior:
+        linhas.append(f"📊 Menor anterior {fmt_brl(menor_anterior)} ({_pct(o.preco, menor_anterior)})")
+    loja = f"🏪 {esc(o.loja)}"
+    if o.vendedor:
+        loja += f" · vendido por {esc(o.vendedor.title())}"
+    linhas += ["", loja, f"📦 <i>{_titulo(o)}</i>", "", f"👉 {link(o.url, 'Ver oferta')}"]
+    return "\n".join(linhas)
+
+
+def inicio(o: Offer, produto: Produto) -> str:
+    return "\n".join([
+        f"✅ <b>Monitorando: {esc(produto.nome)}</b>",
+        f"Vou avisar quando o preço {produto.descricao_preco} chegar a {fmt_brl(produto.preco_alvo)}.",
+        "",
+        "Melhor oferta agora:",
+        *_linhas_preco(o, produto),
+        _linha_alvo(o.preco, produto),
+        f"🏪 {esc(o.loja)}",
+        "",
+        f"👉 {link(o.url, 'Ver oferta')}",
+    ])
+
+
+def resumo(blocos: list[tuple[Produto, list[tuple[str, float, str]], float | None, list[str]]]) -> str:
+    """blocos: (produto, [(loja, preço, url) do mais barato ao mais caro], menor histórico, problemas)."""
+    linhas = [f"📊 <b>Resumo diário</b> · {datetime.now():%d/%m}"]
+    for produto, menores, historico, problemas in blocos:
+        linhas += ["", f"🛒 <b>{esc(produto.nome)}</b>",
+                   f"<i>{produto.descricao_preco} · alvo {fmt_brl(produto.preco_alvo)}</i>"]
+        if not menores:
+            linhas.append("Nenhuma oferta nas últimas 24h.")
+        for i, (loja, preco, url) in enumerate(menores):
+            marca = "🥇" if i == 0 else "▫️"
+            texto = f"{marca} {link(url, loja)}: <b>{fmt_brl(preco)}</b>" if i == 0 else \
+                f"{marca} {link(url, loja)}: {fmt_brl(preco)}"
+            if i == 0:
+                dif = preco - produto.preco_alvo
+                texto += " ✅ abaixo do alvo!" if dif <= 0 else f" (faltam {fmt_brl(dif)})"
+            linhas.append(texto)
+        if historico:
+            linhas.append(f"📉 Menor já visto: {fmt_brl(historico)}")
+        for p in problemas:
+            linhas.append(f"⚠️ {esc(p)}")
+    return "\n".join(linhas)
+
+
+def teste(produtos: list[Produto]) -> str:
+    itens = "\n".join(
+        f"• {esc(p.nome)}: alvo {fmt_brl(p.preco_alvo)} ({p.descricao_preco})" for p in produtos
+    )
+    return f"✅ <b>Monitor de preços funcionando!</b>\n\nProdutos monitorados:\n{itens}"

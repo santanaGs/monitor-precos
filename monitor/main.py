@@ -1,8 +1,8 @@
-"""Roda todas as lojas, filtra, salva no SQLite e manda alertas no Telegram.
+"""Para cada produto do config.toml: busca nas lojas, filtra, salva no SQLite e manda alertas no Telegram.
 
 Uso:
     python -m monitor.main              # execução normal
-    python -m monitor.main --dry-run    # mostra o que alertaria, sem enviar nada
+    python -m monitor.main --dry-run    # mostra o que alertaria, sem enviar nem gravar nada
     python -m monitor.main --teste-telegram
 """
 from __future__ import annotations
@@ -13,15 +13,16 @@ import sys
 from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
-from .config import ROOT, Config, load_config
-from .filters import filter_offers
+from .config import ROOT, Config, Produto, load_config
+from .filters import oferta_valida
 from .models import Offer
-from .notifier import esc, fmt_brl, send_telegram
+from . import mensagens
+from .notifier import send_telegram
 from .scrapers import get_scraper
 from .storage import Storage
 
 log = logging.getLogger("monitor")
-MAX_ALERTAS_POR_EXECUCAO = 5
+MAX_ALERTAS_POR_PRODUTO = 5
 
 
 def setup_logging() -> None:
@@ -35,118 +36,108 @@ def setup_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def coletar(cfg: Config) -> tuple[list[Offer], list[str]]:
+def coletar(produto: Produto, lojas: list[str]) -> tuple[list[Offer], list[str]]:
     ofertas: list[Offer] = []
     problemas: list[str] = []
-    for nome in cfg.lojas:
+    for loja in lojas:
         try:
-            brutas = get_scraper(nome)(cfg.busca)
+            brutas = get_scraper(loja)(produto.busca)
         except Exception as e:  # uma loja com problema não derruba as outras
-            log.exception("Falha na loja %s", nome)
-            problemas.append(f"{nome}: {type(e).__name__}")
+            log.exception("Falha na loja %s (%s)", loja, produto.nome)
+            problemas.append(f"{loja}: {type(e).__name__}")
             continue
-        validas = filter_offers(brutas, cfg)
-        log.info("%s: %d resultados, %d Switch OLED válidos", nome, len(brutas), len(validas))
-        if not validas and nome != "mercadolivre":
-            problemas.append(f"{nome}: nenhum Switch OLED encontrado (layout mudou?)")
+        validas = []
+        for o in brutas:
+            preco = o.preco_por_tipo(produto.tipo_preco)
+            if oferta_valida(o.titulo, preco, produto):
+                o.produto, o.preco = produto.nome, preco
+                validas.append(o)
+        log.info("%s | %s: %d resultados, %d válidos", produto.nome, loja, len(brutas), len(validas))
+        if not brutas and loja != "mercadolivre":
+            problemas.append(f"{loja}: busca sem nenhum resultado (layout mudou?)")
         ofertas.extend(validas)
     return ofertas, problemas
 
 
-def mensagem_alerta(o: Offer, motivo: str, menor_anterior: float | None) -> str:
-    linhas = [
-        f"🎮 <b>{esc(motivo)}</b>",
-        f"<b>{fmt_brl(o.preco)}</b> em {o.parcelas}x de {fmt_brl(o.valor_parcela)} sem juros na {esc(o.loja)}",
-    ]
-    if o.preco_pix and o.preco_pix < o.preco - 0.01:
-        linhas.append(f"À vista/PIX: {fmt_brl(o.preco_pix)}")
-    linhas.append(esc(o.titulo))
-    if menor_anterior:
-        dif = o.preco - menor_anterior
-        linhas.append(f"Menor preço anterior: {fmt_brl(menor_anterior)} ({'+' if dif > 0 else ''}{fmt_brl(dif)})")
-    if o.vendedor:
-        linhas.append(f"Vendedor: {esc(o.vendedor)}")
-    linhas.append(o.url)
-    return "\n".join(linhas)
-
-
-def decidir_alertas(ofertas: list[Offer], cfg: Config, menor_anterior: float | None) -> list[tuple[Offer, str]]:
+def decidir_alertas(ofertas: list[Offer], produto: Produto, menor_anterior: float | None) -> list[tuple[Offer, str]]:
+    """Retorna (oferta, motivo), com motivo "alvo" (abaixo do preço alvo) ou "minimo" (novo mínimo histórico)."""
     alertas: list[tuple[Offer, str]] = []
     ordenadas = sorted(ofertas, key=lambda o: o.preco)
     for o in ordenadas:
-        if o.preco <= cfg.preco_alvo:
-            alertas.append((o, f"Parcelado sem juros abaixo do seu alvo ({fmt_brl(cfg.preco_alvo)})"))
+        if o.preco <= produto.preco_alvo:
+            alertas.append((o, "alvo"))
     # novo mínimo histórico: só a melhor oferta, e só se caiu o suficiente
     if ordenadas and menor_anterior is not None:
         melhor = ordenadas[0]
-        limite = menor_anterior * (1 - cfg.queda_minima_pct / 100)
+        limite = menor_anterior * (1 - produto.queda_minima_pct / 100)
         if melhor.preco <= limite and all(a[0] is not melhor for a in alertas):
-            alertas.insert(0, (melhor, "Novo menor preço histórico"))
-    return alertas[:MAX_ALERTAS_POR_EXECUCAO]
+            alertas.insert(0, (melhor, "minimo"))
+    return alertas[:MAX_ALERTAS_POR_PRODUTO]
 
 
-def resumo(db: Storage, problemas: list[str]) -> str:
-    linhas = ["📊 <b>Resumo diário — Switch OLED, parcelado sem juros (últimas 24h)</b>"]
-    menores = db.menor_por_loja(datetime.now() - timedelta(hours=24))
-    if not menores:
-        linhas.append("Nenhuma oferta coletada nas últimas 24h.")
-    for loja, preco, url in menores:
-        linhas.append(f"• {esc(loja)}: <b>{fmt_brl(preco)}</b> — {url}")
-    historico = db.menor_preco_historico()
-    if historico:
-        linhas.append(f"Menor preço já visto: {fmt_brl(historico)}")
-    if problemas:
-        linhas.append("⚠️ " + "; ".join(esc(p) for p in problemas))
-    return "\n".join(linhas)
+def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> str:
+    desde = datetime.now() - timedelta(hours=24)
+    blocos = [
+        (p, db.menor_por_loja(p.nome, desde), db.menor_preco_historico(p.nome), problemas.get(p.nome, []))
+        for p in cfg.produtos
+    ]
+    return mensagens.resumo(blocos)
 
 
 def executar(cfg: Config, dry_run: bool) -> int:
     db = Storage(cfg.db_path)
+
+    def enviar(texto: str, preview: bool = False) -> bool:
+        return send_telegram(cfg.telegram_token, cfg.telegram_chat_id, texto, dry_run, preview)
+
+    total = 0
+    problemas: dict[str, list[str]] = {}
     try:
-        menor_anterior = db.menor_preco_historico()
-        ofertas, problemas = coletar(cfg)
-        if ofertas:
-            melhor = min(ofertas, key=lambda o: o.preco)
-            log.info("Melhor oferta agora: %s", melhor)
-        enviar = lambda texto: send_telegram(cfg.telegram_token, cfg.telegram_chat_id, texto, dry_run)
-
-        if menor_anterior is None and ofertas:
-            # primeira execução: não dispara alerta de "novo mínimo", só avisa que começou
-            enviar(f"✅ Monitor do Switch OLED iniciado.\nMelhor preço parcelado sem juros agora: <b>{fmt_brl(melhor.preco)}</b> "
-                   f"na {esc(melhor.loja)}\n{melhor.url}")
-
-        for oferta, motivo in decidir_alertas(ofertas, cfg, menor_anterior):
-            if db.alerta_recente(oferta.url, oferta.preco, cfg.horas_antispam):
-                log.info("Alerta já enviado recentemente, pulando: %s", oferta)
+        for produto in cfg.produtos:
+            menor_anterior = db.menor_preco_historico(produto.nome)
+            ofertas, problemas[produto.nome] = coletar(produto, cfg.lojas)
+            total += len(ofertas)
+            if not ofertas:
                 continue
-            log.info("ALERTA (%s): %s", motivo, oferta)
-            if enviar(mensagem_alerta(oferta, motivo, menor_anterior)) and not dry_run:
-                db.registrar_alerta(oferta.url, oferta.preco)
+            melhor = min(ofertas, key=lambda o: o.preco)
+            log.info("%s | melhor oferta agora: %s", produto.nome, melhor)
 
-        if dry_run:
-            log.info("[dry-run] %d ofertas não foram gravadas no banco", len(ofertas))
-        else:
-            db.salvar(ofertas)
+            if menor_anterior is None:
+                # primeira vez deste produto: não dispara "novo mínimo", só avisa que começou
+                enviar(mensagens.inicio(melhor, produto))
+
+            for oferta, motivo in decidir_alertas(ofertas, produto, menor_anterior):
+                if db.alerta_recente(oferta.url, oferta.preco, cfg.horas_antispam):
+                    log.info("Alerta já enviado recentemente, pulando: %s", oferta)
+                    continue
+                log.info("ALERTA %s (%s): %s", produto.nome, motivo, oferta)
+                if enviar(mensagens.alerta(oferta, produto, motivo, menor_anterior), preview=True) and not dry_run:
+                    db.registrar_alerta(oferta.url, oferta.preco)
+
+            if dry_run:
+                log.info("[dry-run] %d ofertas de %s não foram gravadas", len(ofertas), produto.nome)
+            else:
+                db.salvar(ofertas)
 
         hoje = date.today().isoformat()
         if cfg.resumo_diario and datetime.now().hour >= cfg.hora_resumo and db.get_meta("ultimo_resumo") != hoje:
-            if enviar(resumo(db, problemas)):
+            if enviar(montar_resumo(db, cfg, problemas)):
                 db.set_meta("ultimo_resumo", hoje)
-        return 0 if ofertas else 1
+        return 0 if total else 1
     finally:
         db.close()
 
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    ap = argparse.ArgumentParser(description="Monitor de preços do Nintendo Switch OLED")
-    ap.add_argument("--dry-run", action="store_true", help="não envia mensagens, só mostra no log")
+    ap = argparse.ArgumentParser(description="Monitor de preços com alertas no Telegram")
+    ap.add_argument("--dry-run", action="store_true", help="não envia mensagens nem grava, só mostra no log")
     ap.add_argument("--teste-telegram", action="store_true", help="envia uma mensagem de teste e sai")
     args = ap.parse_args()
     setup_logging()
     cfg = load_config()
     if args.teste_telegram:
-        ok = send_telegram(cfg.telegram_token, cfg.telegram_chat_id, "✅ Teste do monitor de Switch OLED funcionando!")
+        ok = send_telegram(cfg.telegram_token, cfg.telegram_chat_id, mensagens.teste(cfg.produtos))
         print("Mensagem enviada!" if ok else "Falhou — confira TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env")
         return 0 if ok else 1
     return executar(cfg, args.dry_run)

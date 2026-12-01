@@ -2,40 +2,69 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
+TIPOS_PRECO = ("avista", "parcelado")
+
+
+@dataclass
+class Produto:
+    nome: str
+    busca: str
+    preco_alvo: float
+    tipo_preco: str = "avista"
+    preco_min: float = 0.0
+    preco_max: float = 1_000_000.0
+    queda_minima_pct: float = 3.0
+    # cada item é um termo, ou uma lista de termos alternativos (basta um deles)
+    obrigatorias: list[str | list[str]] = field(default_factory=list)
+    proibidas: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.tipo_preco not in TIPOS_PRECO:
+            raise ValueError(f"[{self.nome}] tipo_preco deve ser um de {TIPOS_PRECO}, não {self.tipo_preco!r}")
+
+    @property
+    def descricao_preco(self) -> str:
+        return "parcelado sem juros" if self.tipo_preco == "parcelado" else "à vista/PIX"
 
 
 @dataclass
 class Config:
-    busca: str = "nintendo switch oled"
-    preco_alvo: float = 1900.0
-    queda_minima_pct: float = 3.0
-    preco_min: float = 1200.0
-    preco_max: float = 4000.0
+    produtos: list[Produto]
     horas_antispam: int = 24
     resumo_diario: bool = True
     hora_resumo: int = 9
-    lojas: list[str] = field(default_factory=list)
-    obrigatorias: list[str] = field(default_factory=lambda: ["switch", "oled"])
-    proibidas: list[str] = field(default_factory=list)
+    lojas: list[str] = field(default_factory=lambda: ["kabum", "amazon"])
     telegram_token: str | None = None
     telegram_chat_id: str | None = None
     db_path: Path = ROOT / "precos.db"
+
+
+def _somente_campos(cls, data: dict) -> dict:
+    nomes = {f.name for f in fields(cls)}
+    desconhecidos = set(data) - nomes
+    if desconhecidos:
+        raise ValueError(f"Opções desconhecidas no config.toml: {', '.join(sorted(desconhecidos))}")
+    return data
 
 
 def load_config(path: Path | None = None) -> Config:
     load_dotenv(ROOT / ".env")
     path = path or ROOT / "config.toml"
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    filtro = data.pop("filtro", {})
-    cfg = Config(**{k: v for k, v in data.items() if k in Config.__dataclass_fields__})
-    cfg.obrigatorias = filtro.get("obrigatorias", cfg.obrigatorias)
-    cfg.proibidas = filtro.get("proibidas", cfg.proibidas)
+    produtos_raw = data.pop("produtos", [])
+    if not produtos_raw:
+        raise ValueError("Nenhum produto em config.toml: adicione pelo menos um bloco [[produtos]]")
+    produtos = [Produto(**_somente_campos(Produto, p)) for p in produtos_raw]
+    nomes = [p.nome for p in produtos]
+    if len(set(nomes)) != len(nomes):
+        raise ValueError("Cada [[produtos]] precisa de um 'nome' diferente")
+    cfg = Config(produtos=produtos, **_somente_campos(Config, data))
     cfg.telegram_token = os.getenv("TELEGRAM_BOT_TOKEN") or None
     cfg.telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID") or None
     return cfg
