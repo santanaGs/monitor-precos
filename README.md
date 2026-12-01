@@ -22,29 +22,35 @@ O exemplo (`config.example.toml`) monitora um **Nintendo Switch OLED** e o **GTA
 | Magazine Luiza, Casas Bahia, Pichau, Terabyte, Extra | bloqueiam acesso automatizado (HTTP 403) | ❌ não incluídas |
 | Fast Shop | poucos resultados e preços ambíguos na busca | ❌ não incluída |
 
-## Instalação
-Requisitos: Windows e [Python 3.11+](https://www.python.org/downloads/).
+## Instalação (Windows)
+1. Baixe o projeto: botão verde **Code → Download ZIP** aqui no GitHub, e extraia numa pasta (ou `git clone`).
+2. Dê dois cliques em **`instalar.bat`**.
+
+O instalador:
+- confere o Python 3.11+ (se faltar, oferece instalar pelo `winget`);
+- instala as dependências e o navegador usado em algumas lojas;
+- cria o `config.toml` a partir do exemplo;
+- configura o Telegram: você cola o token do **@BotFather**, manda `/start` para o seu bot, e o chat é **descoberto sozinho**;
+- agenda o monitor a cada 30 minutos e deixa o bot iniciando com o Windows. Os dois rodam em segundo plano, sem janela.
+
+Pode rodar o `instalar.bat` de novo a qualquer momento, para atualizar as dependências ou trocar o bot do Telegram.
+
+<details><summary>Instalação manual / Linux / macOS</summary>
+
 ```
-git clone https://github.com/santanaGs/monitor-precos.git
-cd monitor-precos
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python -m playwright install chromium
 copy config.example.toml config.toml
+.venv\Scripts\python -m monitor.configurar
 ```
-Funciona em Linux/macOS também: troque `run.bat` por `.venv/bin/python -m monitor.main` e o Agendador por `cron`.
+Depois rode `agendar.bat`. No Linux/macOS, use `.venv/bin/python` e agende `python -m monitor.main` no `cron` (a cada 30 min) e `python -m monitor.bot` para rodar sempre.
+</details>
 
-## 1. Configurar o Telegram
-1. No Telegram, abra **@BotFather**, mande `/newbot` e copie o token.
-2. Mande qualquer mensagem para o seu bot novo.
-3. Abra `https://api.telegram.org/bot<TOKEN>/getUpdates` no navegador e copie o número em `"chat":{"id": ...}`.
-4. Copie `.env.example` para `.env` e preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`.
-5. Teste: `run.bat --teste-telegram`
+## 1. Escolher os produtos
+O jeito mais fácil é pelo Telegram: mande **`/add`** para o seu bot (veja a seção de comandos).
 
-## 2. Escolher os produtos (`config.toml`)
-O `config.toml` é a sua configuração: fica fora do git (como o `.env`), e o bot do Telegram também o altera. O `config.example.toml` é só o modelo.
-
-Cada produto é um bloco `[[produtos]]`. Para monitorar mais um, copie um bloco e ajuste. Exemplo:
+Ou edite o `config.toml`. Ele é a sua configuração: fica fora do git (como o `.env`), e o bot do Telegram também o altera. O `config.example.toml` é só o modelo. Cada produto é um bloco `[[produtos]]`. Para monitorar mais um, copie um bloco e ajuste. Exemplo:
 
 ```toml
 [[produtos]]
@@ -71,21 +77,20 @@ Dicas para montar o filtro:
 
 Opções gerais (lojas ativas, intervalo do anti-spam, horário do resumo diário) ficam no topo do `config.toml`.
 
-## 3. Rodar
+## 2. Como roda
+- **Monitor:** tarefa **MonitorPrecos** do Agendador de Tarefas, a cada 30 minutos, também na bateria. Se o PC estava desligado no horário, a verificação roda quando ele ligar.
+- **Bot do Telegram:** atalho `MonitorPrecosBot` na pasta *Inicializar*, que abre o bot junto com o Windows.
+- O PC precisa estar ligado (pode estar com a tela bloqueada). Os logs ficam em `logs\`.
+- `agendar.bat` refaz o agendamento e reinicia o bot. Para desinstalar: `schtasks /delete /tn MonitorPrecos /f` e apague o atalho da pasta *Inicializar* (`Win+R` → `shell:startup`).
+
+Para rodar na mão:
 ```
 run.bat --dry-run    # mostra o que alertaria, sem enviar nem gravar
 run.bat              # execução real
 ```
-Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m monitor.scrapers.kabum` (ou `amazon`, `mercadolivre`).
+Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m monitor.scrapers.kabum` (ou `amazon`, `carrefour`, `americanas`, `mercadolivre`).
 
-## 4. Agendar
-Dê dois cliques em `agendar.bat`. Ele cria a tarefa **MonitorPrecos** no Agendador de Tarefas, rodando a cada 30 minutos.
-Para remover: `schtasks /delete /tn MonitorPrecos /f` e apague `MonitorPrecosBot.cmd` da pasta *Inicializar* (`Win+R` → `shell:startup`).
-
-O PC precisa estar ligado. Os logs ficam em `logs\monitor.log`.
-
-## 5. Comandos pelo Telegram
-O `agendar.bat` também liga um bot que responde na hora, rodando em segundo plano e iniciando junto com o Windows (pela pasta *Inicializar*). Para iniciar manualmente: `bot.bat`.
+## 3. Comandos pelo Telegram
 
 | Comando | O que faz |
 |---|---|
