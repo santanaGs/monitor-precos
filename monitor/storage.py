@@ -95,6 +95,19 @@ class Storage:
             (produto, d, produto, d),
         ).fetchall()
 
+    def serie_precos(self, produto: str, desde: datetime) -> dict[str, list[tuple[datetime, float]]]:
+        """Para o gráfico: {loja: [(momento, menor preço naquela coleta), ...]} em ordem de tempo."""
+        linhas = self.conn.execute(
+            # uma coleta de uma loja leva segundos: agrupar por minuto junta os anúncios da mesma coleta
+            "SELECT loja, MIN(coletado_em), MIN(preco) FROM precos WHERE produto=? AND coletado_em>=?"
+            " GROUP BY loja, substr(coletado_em, 1, 16) ORDER BY 2",
+            (produto, desde.isoformat()),
+        ).fetchall()
+        serie: dict[str, list[tuple[datetime, float]]] = {}
+        for loja, momento, preco in linhas:
+            serie.setdefault(loja, []).append((datetime.fromisoformat(momento), preco))
+        return serie
+
     def ultimos_por_loja(self, produto: str) -> list[tuple[str, float, str]]:
         """Menor preço de cada loja na coleta mais recente do produto."""
         ultima = self.conn.execute("SELECT MAX(coletado_em) FROM precos WHERE produto=?", (produto,)).fetchone()[0]

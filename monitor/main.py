@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import re
 import sys
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -27,6 +29,20 @@ log = logging.getLogger("monitor")
 MAX_ALERTAS_POR_PRODUTO = 5
 
 
+class FormatterSemSegredos(logging.Formatter):
+    """Apaga o token do bot e os segredos do .env de tudo que vai para o log, inclusive tracebacks.
+    (Erros do httpx trazem a URL da requisição, e a URL da API do Telegram contém o token.)"""
+
+    TOKEN_TELEGRAM = re.compile(r"bot\d+:[A-Za-z0-9_-]{20,}")
+
+    def format(self, record: logging.LogRecord) -> str:
+        texto = self.TOKEN_TELEGRAM.sub("bot<TOKEN>", super().format(record))
+        for var in ("TELEGRAM_BOT_TOKEN", "ML_CLIENT_SECRET"):
+            if segredo := os.getenv(var):
+                texto = texto.replace(segredo, f"<{var}>")
+        return texto
+
+
 def setup_logging(nome_arquivo: str = "monitor.log") -> None:
     (ROOT / "logs").mkdir(exist_ok=True)
     handlers: list[logging.Handler] = [
@@ -35,7 +51,7 @@ def setup_logging(nome_arquivo: str = "monitor.log") -> None:
     if sys.stdout:  # pythonw (bot rodando sem janela) não tem console
         sys.stdout.reconfigure(encoding="utf-8")
         handlers.append(logging.StreamHandler(sys.stdout))
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    fmt = FormatterSemSegredos("%(asctime)s %(levelname)s %(name)s: %(message)s")
     for h in handlers:
         h.setFormatter(fmt)
     logging.basicConfig(level=logging.INFO, handlers=handlers)

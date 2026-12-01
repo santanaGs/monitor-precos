@@ -17,6 +17,7 @@ from .notifier import esc, fmt_brl
 log = logging.getLogger(__name__)
 
 EXPIRA_EM = 15 * 60  # segundos sem resposta até a conversa ser esquecida
+MAX_NOME = 80  # caracteres; o nome vira busca nas lojas e aparece em todas as mensagens
 BOTAO_PIX, BOTAO_PARCELADO = "💰 À vista/PIX", "💳 Parcelado sem juros"
 BOTAO_SALVAR, BOTAO_CANCELAR = "✅ Salvar", "❌ Cancelar"
 PALAVRAS_IGNORADAS = {"de", "da", "do", "das", "dos", "para", "pra", "com", "e", "o", "a", "os", "as", "em", "no", "na"}
@@ -41,6 +42,7 @@ FAIXA_MIN, FAIXA_MAX = 0.5, 4.0
 class Resposta:
     texto: str
     botoes: list[str] | None = None  # teclado de resposta rápida no Telegram
+    foto: bytes | None = None  # PNG; o texto vira a legenda
 
 
 Busca = Callable[[str], list[Offer]]  # termo -> ofertas de todas as lojas
@@ -114,6 +116,9 @@ class ConversaAdd:
     def _etapa_nome(self, texto: str, _avisar) -> Resposta:
         if not obrigatorias_de(texto):
             return Resposta("Escreva o nome do produto. Ex.: <code>gta 6 xbox</code>")
+        if len(texto) > MAX_NOME:
+            return Resposta(f"Nome muito longo (máx. {MAX_NOME} caracteres). "
+                            "Use só as palavras que identificam o produto.")
         nomes = [normalize(p.nome) for p in load_config(self.config_path).produtos]
         if normalize(texto) in nomes:
             return Resposta(f"Já monitoro “{esc(texto)}”. Escreva outro nome, ou use /alvo para mudar o alvo dele.")

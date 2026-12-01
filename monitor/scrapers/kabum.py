@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from urllib.parse import quote
 
 from ..models import Offer
 from .base import http_client, limpa, parse_parcelamento, run_cli
@@ -13,7 +14,8 @@ LOJA = "Kabum"
 
 
 def buscar(termo: str, paginas: int = 2) -> list[Offer]:
-    slug = re.sub(r"\s+", "-", termo.strip().lower())
+    # o termo pode vir do /add: codificar para "?", "#" ou "/" não virarem parte da URL
+    slug = quote(re.sub(r"\s+", "-", termo.strip().lower()), safe="-")
     ofertas: list[Offer] = []
     with http_client() as client:
         for pagina in range(1, paginas + 1):

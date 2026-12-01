@@ -31,9 +31,32 @@ def send_telegram(
     }
     if reply_markup:
         dados["reply_markup"] = json.dumps(reply_markup)
-    r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage", data=dados, timeout=20)
+    return _chamar_api(token, "sendMessage", data=dados, timeout=20)
+
+
+def send_photo(token: str | None, chat_id: str | None, png: bytes, legenda: str = "") -> bool:
+    """Envia uma imagem com legenda em HTML (máx. 1024 caracteres)."""
+    if not token or not chat_id:
+        log.info("Telegram não configurado no .env; imagem não enviada")
+        return False
+    return _chamar_api(
+        token, "sendPhoto",
+        data={"chat_id": chat_id, "caption": legenda, "parse_mode": "HTML"},
+        files={"photo": ("grafico.png", png, "image/png")},
+        timeout=60,
+    )
+
+
+def _chamar_api(token: str, metodo: str, **kwargs) -> bool:
+    """POST na Bot API. Nunca lança: uma falha de rede não pode derrubar o monitor no meio da rodada.
+    (A URL contém o token, então o erro é logado sem ela.)"""
+    try:
+        r = httpx.post(f"https://api.telegram.org/bot{token}/{metodo}", **kwargs)
+    except httpx.HTTPError as e:
+        log.error("Falha de rede no Telegram (%s): %s", metodo, type(e).__name__)
+        return False
     if r.status_code != 200:
-        log.error("Falha ao enviar Telegram (%s): %s", r.status_code, r.text[:300])
+        log.error("Telegram recusou %s (%s): %s", metodo, r.status_code, r.text[:300])
         return False
     return True
 

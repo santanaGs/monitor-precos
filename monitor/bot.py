@@ -21,7 +21,7 @@ import httpx
 from . import mensagens
 from .config import ROOT, load_config
 from .config_edit import ErroComando, encontrar_produto, mudar_alvo, parse_valor, remover_produto
-from .notifier import esc, fmt_brl, send_telegram
+from .notifier import esc, fmt_brl, send_photo, send_telegram
 from .novo_produto import ConversaAdd, Resposta, buscar_em_todas
 from .storage import Storage
 
@@ -29,9 +29,12 @@ log = logging.getLogger("monitor.bot")
 CONFIG_PATH = ROOT / "config.toml"
 PORTA_TRAVA = 47831  # impede duas cópias do bot (o Telegram só aceita um leitor por vez)
 PAUSA_PADRAO = timedelta(hours=24)
+PERIODO_GRAFICO = 30  # dias
+LIMITE_LEGENDA = 1024  # caracteres na legenda de uma foto no Telegram
 
 COMANDOS = {
     "precos": "Melhor preço atual de cada produto",
+    "grafico": "Histórico de preços em gráfico. Ex.: /grafico gta 7",
     "add": "Começa a monitorar um produto novo",
     "alvo": "Muda o preço alvo. Ex.: /alvo gta 280",
     "remover": "Para de monitorar um produto. Ex.: /remover gta",
@@ -107,6 +110,29 @@ def cmd_retomar(_args: str, db: Storage, _path: Path) -> str:
     return "▶️ Alertas de volta!" if estava else "Os alertas já estavam ligados. 👍"
 
 
+def cmd_grafico(args: str, db: Storage, path: Path) -> Resposta:
+    from . import grafico
+
+    cfg = load_config(path)
+    partes = args.split()
+    dias = PERIODO_GRAFICO
+    if partes and re.fullmatch(r"\d+d?", partes[-1].lower()):
+        dias = max(1, min(int(partes.pop().lower().rstrip("d")), 365))
+    if not partes:
+        if len(cfg.produtos) > 1:
+            nomes = "\n".join(f"• {esc(p.nome)}" for p in cfg.produtos)
+            return Resposta(f"De qual produto? Ex.: <code>/grafico gta</code> ou <code>/grafico gta 7</code> "
+                            f"(últimos 7 dias)\n{nomes}")
+        produto = cfg.produtos[0]
+    else:
+        produto = encontrar_produto(cfg, " ".join(partes))
+    serie = db.serie_precos(produto.nome, datetime.now() - timedelta(days=dias))
+    if not serie:
+        return Resposta(f"Ainda não há preços de <b>{esc(produto.nome)}</b> nos últimos {dias} dias.")
+    png = grafico.renderizar_png(grafico.montar_svg(produto, serie, dias))
+    return Resposta(grafico.legenda(produto, serie, dias), foto=png)
+
+
 def cmd_add(args: str, _db: Storage, path: Path) -> Resposta:
     global _conversa
     _conversa = ConversaAdd(config_path=path, buscar=buscar_em_todas(load_config(path).lojas))
@@ -123,6 +149,7 @@ def cmd_cancelar(_args: str, _db: Storage, _path: Path) -> str:
 
 HANDLERS = {
     "precos": cmd_precos, "preco": cmd_precos,
+    "grafico": cmd_grafico, "historico": cmd_grafico,
     "add": cmd_add, "adicionar": cmd_add,
     "alvo": cmd_alvo,
     "remover": cmd_remover,
@@ -167,7 +194,11 @@ def responder(texto: str, db: Storage, path: Path = CONFIG_PATH, avisar=lambda t
 def _registrar_comandos(client: httpx.Client, api: str) -> None:
     """Faz os comandos aparecerem no menu "/" do Telegram."""
     comandos = [{"command": c, "description": d} for c, d in COMANDOS.items()]
-    r = client.post(f"{api}/setMyCommands", json={"commands": comandos})
+    try:
+        r = client.post(f"{api}/setMyCommands", json={"commands": comandos})
+    except httpx.HTTPError as e:  # ex.: sem internet logo após ligar o PC; o menu é só conveniência
+        log.warning("Não deu para registrar o menu de comandos (%s)", type(e).__name__)
+        return
     if r.status_code != 200:
         log.warning("setMyCommands falhou: %s", r.text[:200])
 
@@ -183,6 +214,12 @@ def _processar(update: dict, cfg) -> None:
     log.info("Comando recebido: %s", texto[:100])
 
     def enviar(resposta: Resposta) -> None:
+        if resposta.foto:
+            # legenda tem limite de 1024; cortar HTML no meio faria o Telegram recusar a foto
+            cabe = len(resposta.texto) <= LIMITE_LEGENDA
+            send_photo(cfg.telegram_token, cfg.telegram_chat_id, resposta.foto, resposta.texto if cabe else "")
+            if cabe:
+                return
         teclado = (
             {"keyboard": [[{"text": b}] for b in resposta.botoes], "resize_keyboard": True, "one_time_keyboard": True}
             if resposta.botoes else {"remove_keyboard": True}
@@ -235,8 +272,8 @@ def rodar() -> int:
                     db = Storage(cfg.db_path)
                     db.set_meta("telegram_offset", str(offset))  # não reprocessa se o bot reiniciar
                     db.close()
-            except httpx.HTTPError as e:
-                log.warning("Falha de rede com o Telegram (%s); tentando de novo em 15s", e)
+            except httpx.HTTPError as e:  # str(e) traz a URL, que contém o token: logar só o tipo
+                log.warning("Falha de rede com o Telegram (%s); tentando de novo em 15s", type(e).__name__)
                 time.sleep(15)
             except Exception:
                 log.exception("Erro inesperado no bot; tentando de novo em 30s")

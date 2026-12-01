@@ -87,6 +87,7 @@ O `agendar.bat` também liga um bot que responde na hora, rodando em segundo pla
 | Comando | O que faz |
 |---|---|
 | `/precos` | melhor preço atual de cada produto, por loja |
+| `/grafico gta 7` | gráfico do histórico de preços por loja, com o alvo marcado (dias opcional, padrão 30) |
 | `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |
 | `/remover gta` | para de monitorar o produto (o histórico continua salvo) |
