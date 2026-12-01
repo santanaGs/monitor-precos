@@ -27,14 +27,18 @@ log = logging.getLogger("monitor")
 MAX_ALERTAS_POR_PRODUTO = 5
 
 
-def setup_logging() -> None:
+def setup_logging(nome_arquivo: str = "monitor.log") -> None:
     (ROOT / "logs").mkdir(exist_ok=True)
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(ROOT / "logs" / nome_arquivo, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    ]
+    if sys.stdout:  # pythonw (bot rodando sem janela) não tem console
+        sys.stdout.reconfigure(encoding="utf-8")
+        handlers.append(logging.StreamHandler(sys.stdout))
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-    arquivo = RotatingFileHandler(ROOT / "logs" / "monitor.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
-    arquivo.setFormatter(fmt)
-    tela = logging.StreamHandler(sys.stdout)
-    tela.setFormatter(fmt)
-    logging.basicConfig(level=logging.INFO, handlers=[arquivo, tela])
+    for h in handlers:
+        h.setFormatter(fmt)
+    logging.basicConfig(level=logging.INFO, handlers=handlers)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
@@ -92,7 +96,14 @@ def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> 
 def executar(cfg: Config, dry_run: bool) -> int:
     db = Storage(cfg.db_path)
 
+    pausado_ate = db.pausado_ate()
+    if pausado_ate:
+        log.info("Mensagens pausadas até %s (/retomar no Telegram para voltar)", f"{pausado_ate:%d/%m %H:%M}")
+
     def enviar(texto: str, preview: bool = False) -> bool:
+        # pausado: não envia nem marca como enviado, então o alerta sai depois da pausa se ainda valer
+        if pausado_ate and not dry_run:
+            return False
         return send_telegram(cfg.telegram_token, cfg.telegram_chat_id, texto, dry_run, preview)
 
     total = 0
@@ -134,7 +145,6 @@ def executar(cfg: Config, dry_run: bool) -> int:
 
 
 def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="Monitor de preços com alertas no Telegram")
     ap.add_argument("--dry-run", action="store_true", help="não envia mensagens nem grava, só mostra no log")
     ap.add_argument("--teste-telegram", action="store_true", help="envia uma mensagem de teste e sai")

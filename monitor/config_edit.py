@@ -1,0 +1,68 @@
+"""Alterações no config.toml feitas pelo bot do Telegram, preservando comentários e formatação."""
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+import tomlkit
+
+from .config import Config, Produto, load_config
+from .filters import normalize
+from .notifier import esc
+
+
+class ErroComando(Exception):
+    """Erro com mensagem pronta para responder ao usuário."""
+
+
+def encontrar_produto(cfg: Config, busca: str) -> Produto:
+    """Acha um produto pelo nome, aceitando um trecho ("gta", "switch")."""
+    termo = normalize(busca)
+    if not termo:
+        raise ErroComando("Diga qual produto. Ex.: <code>gta</code>")
+    exatos = [p for p in cfg.produtos if normalize(p.nome) == termo]
+    candidatos = exatos or [p for p in cfg.produtos if termo in normalize(p.nome)]
+    if len(candidatos) == 1:
+        return candidatos[0]
+    nomes = "\n".join(f"• {esc(p.nome)}" for p in (candidatos or cfg.produtos))
+    if candidatos:
+        raise ErroComando(f"Mais de um produto bate com “{esc(busca)}”. Seja mais específico:\n{nomes}")
+    raise ErroComando(f"Nenhum produto com “{esc(busca)}”. Produtos monitorados:\n{nomes}")
+
+
+def _salvar(path: Path, doc: tomlkit.TOMLDocument) -> Config:
+    """Valida o novo conteúdo e só então substitui o arquivo, de uma vez (o monitor pode estar lendo)."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".toml")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(tomlkit.dumps(doc))
+        cfg = load_config(Path(tmp))  # erro aqui = config inválido, o original fica intacto
+        shutil.copyfile(path, path.with_suffix(".toml.bak"))
+        os.replace(tmp, path)
+        return cfg
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _bloco(doc: tomlkit.TOMLDocument, nome: str):
+    for i, bloco in enumerate(doc["produtos"]):
+        if bloco["nome"] == nome:
+            return i, bloco
+    raise ErroComando(f"Produto “{esc(nome)}” não está mais no config.toml.")
+
+
+def mudar_alvo(path: Path, nome: str, valor: float) -> Config:
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    _bloco(doc, nome)[1]["preco_alvo"] = float(valor)
+    return _salvar(path, doc)
+
+
+def remover_produto(path: Path, nome: str) -> Config:
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    if len(doc["produtos"]) == 1:
+        raise ErroComando("Esse é o único produto monitorado; precisa ficar pelo menos um.")
+    del doc["produtos"][_bloco(doc, nome)[0]]
+    return _salvar(path, doc)

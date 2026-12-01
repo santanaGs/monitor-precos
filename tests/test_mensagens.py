@@ -3,7 +3,7 @@ from html.parser import HTMLParser
 from monitor import mensagens
 from monitor.models import Offer
 
-TAGS_TELEGRAM = {"b", "i", "a"}
+TAGS_TELEGRAM = {"b", "i", "a", "code"}
 
 
 class _Checa(HTMLParser):

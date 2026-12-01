@@ -77,9 +77,13 @@ def inicio(o: Offer, produto: Produto) -> str:
     ])
 
 
-def resumo(blocos: list[tuple[Produto, list[tuple[str, float, str]], float | None, list[str]]]) -> str:
+Bloco = tuple[Produto, list[tuple[str, float, str]], float | None, list[str]]
+
+
+def resumo(blocos: list[Bloco], titulo: str = "📊 <b>Resumo diário</b>",
+           vazio: str = "Nenhuma oferta nas últimas 24h.") -> str:
     """blocos: (produto, [(loja, preço, url) do mais barato ao mais caro], menor histórico, problemas)."""
-    linhas = [f"📊 <b>Resumo diário</b> · {datetime.now():%d/%m}"]
+    linhas = [f"{titulo} · {datetime.now():%d/%m %H:%M}"]
     for produto, menores, historico, problemas in blocos:
         linhas += ["", f"🛒 <b>{esc(produto.nome)}</b>",
                    f"<i>{produto.descricao_preco} · alvo {fmt_brl(produto.preco_alvo)}</i>"]
@@ -88,7 +92,7 @@ def resumo(blocos: list[tuple[Produto, list[tuple[str, float, str]], float | Non
             linhas.append(f"🥇 {link(url, loja)}: <b>{fmt_brl(preco)}</b> · {_status_alvo(preco, produto)}")
             linhas += [f"▫️ {link(url, loja)}: {fmt_brl(preco)}" for loja, preco, url in menores[1:]]
         else:
-            linhas.append("Nenhuma oferta nas últimas 24h.")
+            linhas.append(vazio)
         if historico:
             linhas.append(f"📉 Menor já visto: {fmt_brl(historico)}")
         for p in problemas:

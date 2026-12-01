@@ -4,3 +4,5 @@ __pycache__/
 *.db
 logs/
 .pytest_cache/
+config.toml.bak
+.config-*.toml

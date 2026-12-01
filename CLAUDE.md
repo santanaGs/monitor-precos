@@ -19,7 +19,7 @@ run.bat                                                 # what the scheduled tas
 
 There is no linter or build step. Setup: `pip install -r requirements.txt` plus `python -m playwright install chromium`.
 
-The live install runs every 30 minutes through the Windows Task Scheduler task **MonitorPrecos** (created by `agendar.bat`). Secrets live in `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, optional `ML_CLIENT_ID`/`ML_CLIENT_SECRET`) and must never be committed. `precos.db` and `logs/` are local state and are not committed either.
+The live install runs every 30 minutes through the Windows Task Scheduler task **MonitorPrecos** (created by `agendar.bat`). The Telegram command bot (`python -m monitor.bot`) is a separate, long-running process: `bot.bat` starts it with `pythonw` (no window), and `MonitorPrecosBot.cmd` in the user's Startup folder starts it at logon. A logon scheduled task would need admin rights, which this setup doesn't have. A local socket on port 47831 makes sure only one copy runs. After changing bot code, kill the `pythonw.exe` running `monitor.bot` and run `bot.bat` again. Secrets live in `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, optional `ML_CLIENT_ID`/`ML_CLIENT_SECRET`) and must never be committed. `precos.db` and `logs/` are local state and are not committed either.
 
 ## Architecture
 
@@ -35,6 +35,7 @@ Flow (`monitor/main.py` → `executar`): for each `Produto`, for each store in `
 - **Storage** (`storage.py`): history is keyed by the product `nome`, so renaming a product in `config.toml` starts a fresh history. `_migrar` upgrades databases from the first, Switch-only version: it adds the `produto`/`preco_parcelado` columns and assigns old rows to `PRODUTO_LEGADO`. Anti-spam: an alert is not resent for the same URL and price within `horas_antispam`.
 - **Messages** (`mensagens.py`): all Telegram text, in `parse_mode=HTML`. Telegram rejects the whole message if the HTML is malformed: use only `<b>`, `<i>` and `<a>`, and pass dynamic text through `esc()`/`link()`. `tests/test_mensagens.py` validates this. Alert reasons are the `Motivo` literal (`"alvo"` | `"minimo"`).
 - **Config** (`config.py`): unknown keys in `config.toml` raise an error, so add new options as dataclass fields on `Config`/`Produto`.
+- **Bot** (`bot.py`): long-polls `getUpdates` and answers only `TELEGRAM_CHAT_ID`. Handlers are pure functions `(args, db, config_path) -> str`, dispatched by `responder()` (this is what the tests call). User mistakes raise `ErroComando`, and the reply goes out as HTML. The bot changes `config.toml` only through `config_edit.py`: tomlkit preserves comments, the result is validated with `load_config` before the atomic replace, and the previous version is kept in `config.toml.bak`. Runtime state lives in the SQLite `meta` table (`pausado_ate`, `telegram_offset`). `main.executar` holds back every automatic message while paused, without marking alerts as sent, so alerts still go out after the pause.
 
 ## Tests
 

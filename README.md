@@ -74,9 +74,23 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 
 ## 4. Agendar
 Dê dois cliques em `agendar.bat`. Ele cria a tarefa **MonitorPrecos** no Agendador de Tarefas, rodando a cada 30 minutos.
-Para remover: `schtasks /delete /tn MonitorPrecos /f`
+Para remover: `schtasks /delete /tn MonitorPrecos /f` e apague `MonitorPrecosBot.cmd` da pasta *Inicializar* (`Win+R` → `shell:startup`).
 
 O PC precisa estar ligado. Os logs ficam em `logs\monitor.log`.
+
+## 5. Comandos pelo Telegram
+O `agendar.bat` também liga um bot que responde na hora, rodando em segundo plano e iniciando junto com o Windows (pela pasta *Inicializar*). Para iniciar manualmente: `bot.bat`.
+
+| Comando | O que faz |
+|---|---|
+| `/precos` | melhor preço atual de cada produto, por loja |
+| `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |
+| `/remover gta` | para de monitorar o produto (o histórico continua salvo) |
+| `/pausar 12h` | silencia os alertas (`30m`, `12h`, `2d`; padrão 24h) |
+| `/retomar` | volta a enviar os alertas |
+| `/ajuda` | lista os comandos |
+
+Para o produto, basta um pedaço do nome. O bot só obedece ao chat do `TELEGRAM_CHAT_ID`. Quando ele muda o `config.toml`, os comentários são preservados e o arquivo anterior fica salvo em `config.toml.bak`. As mudanças valem a partir da próxima verificação. O log do bot fica em `logs\bot.log`.
 
 ## Mercado Livre (opcional)
 Crie um app em https://developers.mercadolivre.com.br/devcenter e coloque `ML_CLIENT_ID` e `ML_CLIENT_SECRET` no `.env`.

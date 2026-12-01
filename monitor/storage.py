@@ -34,7 +34,8 @@ PRODUTO_LEGADO = "Nintendo Switch OLED"
 
 class Storage:
     def __init__(self, path: Path):
-        self.conn = sqlite3.connect(path)
+        # o bot do Telegram e o monitor agendado usam o mesmo banco ao mesmo tempo
+        self.conn = sqlite3.connect(path, timeout=30)
         self.conn.executescript(SCHEMA)
         self._migrar()
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_precos_produto ON precos(produto, coletado_em)")
@@ -93,6 +94,23 @@ class Storage:
             """,
             (produto, d, produto, d),
         ).fetchall()
+
+    def ultimos_por_loja(self, produto: str) -> list[tuple[str, float, str]]:
+        """Menor preço de cada loja na coleta mais recente do produto."""
+        ultima = self.conn.execute("SELECT MAX(coletado_em) FROM precos WHERE produto=?", (produto,)).fetchone()[0]
+        if not ultima:
+            return []
+        # uma execução leva segundos; 15 min de margem pega a coleta inteira sem misturar com a anterior
+        return self.menor_por_loja(produto, datetime.fromisoformat(ultima) - timedelta(minutes=15))
+
+    def pausado_ate(self) -> datetime | None:
+        valor = self.get_meta("pausado_ate")
+        if valor and datetime.fromisoformat(valor) > datetime.now():
+            return datetime.fromisoformat(valor)
+        return None
+
+    def pausar(self, ate: datetime | None) -> None:
+        self.set_meta("pausado_ate", ate.isoformat() if ate else "")
 
     def get_meta(self, chave: str) -> str | None:
         row = self.conn.execute("SELECT valor FROM meta WHERE chave=?", (chave,)).fetchone()
