@@ -1,0 +1,45 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Price monitor for Brazilian online stores: for each product in `config.toml` it searches the stores, filters out wrong listings, keeps the price history in SQLite, and sends Telegram alerts. The user-facing text (README, config comments, Telegram messages, commit messages) is in Brazilian Portuguese, so keep that.
+
+## Commands
+
+Windows; always use the project venv (`.venv\Scripts\python`, or `.venv/Scripts/python` from Git Bash). Python 3.11+ (uses `tomllib`).
+
+```
+.venv\Scripts\python -m pytest                          # all tests
+.venv\Scripts\python -m pytest tests/test_filters.py -k gta   # single test / subset
+.venv\Scripts\python -m monitor.main --dry-run          # full run: no Telegram, no DB writes
+.venv\Scripts\python -m monitor.main --teste-telegram   # send a test message
+.venv\Scripts\python -m monitor.scrapers.kabum          # one store against every product: prints OK/skip per listing
+run.bat                                                 # what the scheduled task runs
+```
+
+There is no linter or build step. Setup: `pip install -r requirements.txt` plus `python -m playwright install chromium`.
+
+The live install runs every 30 minutes through the Windows Task Scheduler task **MonitorPrecos** (created by `agendar.bat`). Secrets live in `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, optional `ML_CLIENT_ID`/`ML_CLIENT_SECRET`) and must never be committed. `precos.db` and `logs/` are local state and are not committed either.
+
+## Architecture
+
+Flow (`monitor/main.py` → `executar`): for each `Produto`, for each store in `cfg.lojas`: run `get_scraper(loja)(produto.busca)`, then `filters.preco_valido`, then save to `Storage` and decide alerts. The daily summary is sent once a day after `hora_resumo`.
+
+- **Two price types.** Scrapers return raw `Offer`s carrying both `preco_pix` (cash/PIX) and `preco_parcelado` (installment total *without interest*; `None` if the store has no interest-free installments). Each product picks one through `tipo_preco` (`"avista"` | `"parcelado"`). `coletar` then builds a copy with `dataclasses.replace(o, produto=..., preco=...)`. From that point on, `Offer.preco` is the price compared with the target and the one stored. Scrapers never set `preco`.
+- **Filter** (`filters.py`): titles are normalized (lowercase, accents removed), and terms must match as whole words (`"gta v"` does not match `"gta vi"`). Every entry in `obrigatorias` must match; an entry can be a list of alternatives (OR). Any entry in `proibidas` rejects the listing. The `preco_min`/`preco_max` range is the main defense against accessories.
+- **Scrapers** (`monitor/scrapers/`, registered in `MODULOS` in `__init__.py`). Each exposes `buscar(termo) -> list[Offer]` and `if __name__ == "__main__": run_cli(buscar)`.
+  - Kabum: plain httpx; parses the `__NEXT_DATA__` JSON (`catalogServer.data`). `price` is the installment price and `priceWithDiscount` the PIX price.
+  - Amazon: Playwright. One Chromium per process, kept at module level and closed by `atexit`. Reads search-result cards; the installment total is parsed from "Nx de R$ Y sem juros".
+  - Mercado Livre: official API only. The OAuth token is cached with `functools.cache`. Without credentials it raises `LojaDesativada`, which `main` skips silently. Any other scraper exception is logged and reported in the daily summary without stopping the other stores.
+  - Magazine Luiza and Casas Bahia return HTTP 403 to automated access. They are deliberately excluded. Do not try to bypass bot protection (stealth flags, real-browser profiles, logged-in sessions); an attempt was already denied.
+- **Storage** (`storage.py`): history is keyed by the product `nome`, so renaming a product in `config.toml` starts a fresh history. `_migrar` upgrades databases from the first, Switch-only version: it adds the `produto`/`preco_parcelado` columns and assigns old rows to `PRODUTO_LEGADO`. Anti-spam: an alert is not resent for the same URL and price within `horas_antispam`.
+- **Messages** (`mensagens.py`): all Telegram text, in `parse_mode=HTML`. Telegram rejects the whole message if the HTML is malformed: use only `<b>`, `<i>` and `<a>`, and pass dynamic text through `esc()`/`link()`. `tests/test_mensagens.py` validates this. Alert reasons are the `Motivo` literal (`"alvo"` | `"minimo"`).
+- **Config** (`config.py`): unknown keys in `config.toml` raise an error, so add new options as dataclass fields on `Config`/`Produto`.
+
+## Tests
+
+The tests use their own products from `tests/conftest.py` (`switch` and `gta` fixtures), not the user's `config.toml`, so editing the config should not break them. Scrapers have no network tests; check scraper changes with the per-store CLI above.
+
+## Repo
+
+GitHub: `santanaGs/monitor-precos` (public, MIT). The local folder is still named `monitor-switch-oled` because the scheduled task points to it.
