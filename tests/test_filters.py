@@ -3,16 +3,11 @@ import sqlite3
 import pytest
 
 from monitor.config import Produto, load_config
-from monitor.filters import oferta_valida
+from monitor.filters import oferta_valida, preco_valido
 from monitor.main import decidir_alertas
 from monitor.models import Offer
 from monitor.scrapers.base import parse_brl, parse_parcelamento
 from monitor.storage import Storage
-
-CFG = load_config()
-PRODUTOS = {p.nome: p for p in CFG.produtos}
-SWITCH = PRODUTOS["Nintendo Switch OLED"]
-GTA = PRODUTOS["GTA 6 (PS5, mídia física)"]
 
 
 @pytest.mark.parametrize("titulo", [
@@ -22,8 +17,8 @@ GTA = PRODUTOS["GTA 6 (PS5, mídia física)"]
     "Nintendo, Console + Jogo, Switch OLED Branco, Jogo Digital Mario Kart 8 Deluxe",
     "Console - Nintendo Switch OLED - Vermelho e Azul Neon",
 ])
-def test_switch_aceita_consoles(titulo):
-    assert oferta_valida(titulo, 2200.0, SWITCH)
+def test_switch_aceita_consoles(titulo, switch):
+    assert oferta_valida(titulo, 2200.0, switch)
 
 
 @pytest.mark.parametrize("titulo", [
@@ -36,8 +31,8 @@ def test_switch_aceita_consoles(titulo):
     "Nintendo Switch OLED Usado Seminovo",
     "Nintendo Switch OLED Recondicionado",
 ])
-def test_switch_rejeita_outros(titulo):
-    assert not oferta_valida(titulo, 2200.0, SWITCH)
+def test_switch_rejeita_outros(titulo, switch):
+    assert not oferta_valida(titulo, 2200.0, switch)
 
 
 @pytest.mark.parametrize("titulo", [
@@ -45,8 +40,8 @@ def test_switch_rejeita_outros(titulo):
     "Jogo Grand Theft Auto VI Edição Standard Gta 6 Playstation 5",
     "GTA VI PS5 Mídia Física",
 ])
-def test_gta_aceita_jogo_ps5(titulo):
-    assert oferta_valida(titulo, 400.0, GTA)
+def test_gta_aceita_jogo_ps5(titulo, gta):
+    assert oferta_valida(titulo, 400.0, gta)
 
 
 @pytest.mark.parametrize("titulo", [
@@ -58,27 +53,31 @@ def test_gta_aceita_jogo_ps5(titulo):
     "Grand Theft Auto VI PS5 Código Digital",
     "Grand Theft Auto VI - PlayStation 4",
 ])
-def test_gta_rejeita_outros(titulo):
-    assert not oferta_valida(titulo, 400.0, GTA)
+def test_gta_rejeita_outros(titulo, gta):
+    assert not oferta_valida(titulo, 400.0, gta)
 
 
-def test_faixa_de_preco():
-    assert not oferta_valida("Console Nintendo Switch OLED Branco", 89.90, SWITCH)
-    assert not oferta_valida("Console Nintendo Switch OLED Branco", 9999.0, SWITCH)
-    assert not oferta_valida("Console Nintendo Switch OLED Branco", None, SWITCH)  # sem parcelamento s/ juros
+def test_faixa_de_preco(switch):
+    assert not oferta_valida("Console Nintendo Switch OLED Branco", 89.90, switch)
+    assert not oferta_valida("Console Nintendo Switch OLED Branco", 9999.0, switch)
+    assert not oferta_valida("Console Nintendo Switch OLED Branco", None, switch)  # sem parcelamento s/ juros
 
 
-def test_tipo_preco_escolhe_o_preco_certo():
-    o = Offer(loja="X", titulo="t", url="u", preco_pix=1800.0, preco_parcelado=1900.0, parcelas=10)
-    assert o.preco_por_tipo("avista") == 1800.0
-    assert o.preco_por_tipo("parcelado") == 1900.0
-    sem_parcelamento = Offer(loja="X", titulo="t", url="u", preco_pix=400.0)
-    assert sem_parcelamento.preco_por_tipo("parcelado") is None
+def test_preco_valido_usa_o_tipo_do_produto(switch, gta):
+    o = Offer(loja="X", titulo="Grand Theft Auto VI - PlayStation 5 Switch OLED", url="u",
+              preco_pix=400.0, preco_parcelado=2000.0, parcelas=10)
+    assert preco_valido(o, gta) == 400.0
+    assert preco_valido(o, switch) == 2000.0
+    assert preco_valido(Offer(loja="X", titulo="Switch OLED", url="u", preco_pix=2000.0), switch) is None
 
 
 def test_tipo_preco_invalido():
     with pytest.raises(ValueError):
         Produto(nome="x", busca="x", preco_alvo=1, tipo_preco="boleto")
+
+
+def test_config_do_repositorio_carrega():
+    assert load_config().produtos
 
 
 def test_parse_brl():
@@ -97,20 +96,20 @@ def _o(preco, url):
     return Offer(loja="X", titulo="Console Nintendo Switch OLED", url=url, preco=preco)
 
 
-def test_alerta_preco_alvo():
-    alertas = decidir_alertas([_o(SWITCH.preco_alvo - 1, "a"), _o(SWITCH.preco_alvo + 500, "b")], SWITCH, 2500)
+def test_alerta_preco_alvo(switch):
+    alertas = decidir_alertas([_o(switch.preco_alvo - 1, "a"), _o(switch.preco_alvo + 500, "b")], switch, 2500)
     assert [a[0].url for a in alertas] == ["a"]
 
 
-def test_alerta_novo_minimo_respeita_queda_minima():
-    alto = SWITCH.preco_alvo + 1000
-    assert decidir_alertas([_o(alto - 1, "a")], SWITCH, alto) == []
-    alertas = decidir_alertas([_o(alto * 0.9, "a")], SWITCH, alto)
+def test_alerta_novo_minimo_respeita_queda_minima(switch):
+    alto = switch.preco_alvo + 1000
+    assert decidir_alertas([_o(alto - 1, "a")], switch, alto) == []
+    alertas = decidir_alertas([_o(alto * 0.9, "a")], switch, alto)
     assert alertas and alertas[0][1] == "minimo"
 
 
-def test_primeira_execucao_sem_alerta_de_minimo():
-    assert decidir_alertas([_o(SWITCH.preco_alvo + 1000, "a")], SWITCH, None) == []
+def test_primeira_execucao_sem_alerta_de_minimo(switch):
+    assert decidir_alertas([_o(switch.preco_alvo + 1000, "a")], switch, None) == []
 
 
 def test_migra_banco_antigo(tmp_path):
@@ -127,4 +126,11 @@ def test_migra_banco_antigo(tmp_path):
     s = Storage(db)
     assert s.menor_preco_historico("Nintendo Switch OLED") == 1826.88
     assert s.menor_preco_historico("GTA 6 (PS5, mídia física)") is None
+    s.close()
+
+
+def test_banco_novo(tmp_path):
+    s = Storage(tmp_path / "novo.db")
+    s.salvar([Offer(loja="X", titulo="t", url="u", preco_pix=10.0, produto="P", preco=10.0)])
+    assert s.menor_preco_historico("P") == 10.0
     s.close()

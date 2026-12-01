@@ -45,12 +45,10 @@ class Config:
     db_path: Path = ROOT / "precos.db"
 
 
-def _somente_campos(cls, data: dict) -> dict:
-    nomes = {f.name for f in fields(cls)}
-    desconhecidos = set(data) - nomes
+def _checar_campos(cls, data: dict) -> None:
+    desconhecidos = set(data) - {f.name for f in fields(cls)}
     if desconhecidos:
         raise ValueError(f"Opções desconhecidas no config.toml: {', '.join(sorted(desconhecidos))}")
-    return data
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -60,11 +58,14 @@ def load_config(path: Path | None = None) -> Config:
     produtos_raw = data.pop("produtos", [])
     if not produtos_raw:
         raise ValueError("Nenhum produto em config.toml: adicione pelo menos um bloco [[produtos]]")
-    produtos = [Produto(**_somente_campos(Produto, p)) for p in produtos_raw]
+    for p in produtos_raw:
+        _checar_campos(Produto, p)
+    _checar_campos(Config, data)
+    produtos = [Produto(**p) for p in produtos_raw]
     nomes = [p.nome for p in produtos]
     if len(set(nomes)) != len(nomes):
         raise ValueError("Cada [[produtos]] precisa de um 'nome' diferente")
-    cfg = Config(produtos=produtos, **_somente_campos(Config, data))
+    cfg = Config(produtos=produtos, **data)
     cfg.telegram_token = os.getenv("TELEGRAM_BOT_TOKEN") or None
     cfg.telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID") or None
     return cfg

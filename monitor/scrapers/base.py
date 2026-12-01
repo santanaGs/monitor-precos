@@ -15,6 +15,10 @@ HEADERS = {
 }
 
 
+class LojaDesativada(Exception):
+    """A loja não está configurada (ex.: faltam credenciais). Não é erro: o monitor só a ignora."""
+
+
 def http_client() -> httpx.Client:
     return httpx.Client(headers=HEADERS, follow_redirects=True, timeout=30)
 
@@ -45,13 +49,16 @@ def run_cli(buscar) -> None:
     import sys
 
     from ..config import load_config
-    from ..filters import oferta_valida
+    from ..filters import preco_valido
 
     sys.stdout.reconfigure(encoding="utf-8")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     for produto in load_config().produtos:
-        ofertas = buscar(produto.busca)
+        try:
+            ofertas = buscar(produto.busca)
+        except LojaDesativada as e:
+            print(f"Loja desativada: {e}")
+            return
         print(f"\n=== {produto.nome} ({produto.descricao_preco}): {len(ofertas)} ofertas brutas")
-        for o in sorted(ofertas, key=lambda o: o.preco_pix or 0):
-            ok = oferta_valida(o.titulo, o.preco_por_tipo(produto.tipo_preco), produto)
-            print(("OK   " if ok else "skip ") + str(o))
+        for o in sorted(ofertas, key=lambda o: o.preco_por_tipo(produto.tipo_preco) or 0):
+            print(("OK   " if preco_valido(o, produto) is not None else "skip ") + str(o))

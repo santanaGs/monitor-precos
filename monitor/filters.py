@@ -32,3 +32,9 @@ def oferta_valida(titulo: str, preco: float | None, produto) -> bool:
     if preco is None or not (produto.preco_min <= preco <= produto.preco_max):
         return False
     return titulo_valido(titulo, produto.obrigatorias, produto.proibidas)
+
+
+def preco_valido(oferta, produto) -> float | None:
+    """O preço da oferta no tipo do produto (à vista ou parcelado), ou None se ela não serve para o produto."""
+    preco = oferta.preco_por_tipo(produto.tipo_preco)
+    return preco if oferta_valida(oferta.titulo, preco, produto) else None

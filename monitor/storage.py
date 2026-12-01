@@ -16,9 +16,8 @@ CREATE TABLE IF NOT EXISTS precos (
     preco_pix REAL,
     url TEXT NOT NULL,
     vendedor TEXT,
-    coletado_em TEXT NOT NULL,
-    produto TEXT,
-    preco_parcelado REAL
+    coletado_em TEXT NOT NULL
+    -- produto e preco_parcelado são adicionados por Storage._migrar
 );
 CREATE TABLE IF NOT EXISTS alertas_enviados (
     id INTEGER PRIMARY KEY,
@@ -42,13 +41,12 @@ class Storage:
 
     def _migrar(self) -> None:
         colunas = {r[1] for r in self.conn.execute("PRAGMA table_info(precos)")}
-        if "produto" not in colunas:
-            self.conn.execute("ALTER TABLE precos ADD COLUMN produto TEXT")
-        if "preco_parcelado" not in colunas:
-            self.conn.execute("ALTER TABLE precos ADD COLUMN preco_parcelado REAL")
-        self.conn.execute(
-            "UPDATE precos SET produto=?, preco_parcelado=preco WHERE produto IS NULL", (PRODUTO_LEGADO,)
-        )
+        if "produto" in colunas:
+            return
+        # versão antiga (só Switch OLED, preço parcelado): o histórico existente é desse produto
+        self.conn.execute("ALTER TABLE precos ADD COLUMN produto TEXT")
+        self.conn.execute("ALTER TABLE precos ADD COLUMN preco_parcelado REAL")
+        self.conn.execute("UPDATE precos SET produto=?, preco_parcelado=preco", (PRODUTO_LEGADO,))
         self.conn.commit()
 
     def close(self) -> None:

@@ -1,6 +1,7 @@
 """Amazon.com.br: precisa de navegador (Playwright) porque recusa requisições simples."""
 from __future__ import annotations
 
+import atexit
 import logging
 from urllib.parse import quote_plus
 
@@ -12,20 +13,38 @@ from .base import USER_AGENT, limpa, parse_brl, parse_parcelamento, run_cli
 log = logging.getLogger(__name__)
 LOJA = "Amazon"
 
+# Um único navegador por execução, reaproveitado por todas as buscas (abrir o Chromium leva segundos)
+_navegador = None
+
+
+def _abrir_navegador():
+    global _navegador
+    if _navegador is None:
+        from playwright.sync_api import sync_playwright
+
+        pw = sync_playwright().start()
+        _navegador = (pw, pw.chromium.launch(headless=True))
+        atexit.register(_fechar_navegador)
+    return _navegador[1]
+
+
+def _fechar_navegador() -> None:
+    global _navegador
+    if _navegador:
+        pw, browser = _navegador
+        _navegador = None
+        browser.close()
+        pw.stop()
+
 
 def _baixar_html(url: str) -> str:
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        try:
-            ctx = browser.new_context(user_agent=USER_AGENT, locale="pt-BR", viewport={"width": 1366, "height": 900})
-            page = ctx.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            page.wait_for_selector('div[data-component-type="s-search-result"]', timeout=20000)
-            return page.content()
-        finally:
-            browser.close()
+    page = _abrir_navegador().new_page(user_agent=USER_AGENT, locale="pt-BR", viewport={"width": 1366, "height": 900})
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_selector('div[data-component-type="s-search-result"]', timeout=20000)
+        return page.content()
+    finally:
+        page.close()
 
 
 def parse(html: str) -> list[Offer]:
@@ -38,11 +57,11 @@ def parse(html: str) -> list[Offer]:
         if not asin or not h2 or not preco_el:
             continue
         preco_pix = parse_brl(preco_el.text())
+        if preco_pix is None:
+            continue
         # o preço em destaque é o à vista; o parcelado vem em "em até 12x de R$ 152,24 sem juros"
         texto = r.text()
         parc = parse_parcelamento(texto) if "sem juros" in texto else None
-        if preco_pix is None:
-            continue
         oferta = Offer(
             loja=LOJA,
             titulo=limpa(h2.text()),

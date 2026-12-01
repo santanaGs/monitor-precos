@@ -10,15 +10,17 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from .config import ROOT, Config, Produto, load_config
-from .filters import oferta_valida
+from .filters import preco_valido
 from .models import Offer
 from . import mensagens
 from .notifier import send_telegram
 from .scrapers import get_scraper
+from .scrapers.base import LojaDesativada
 from .storage import Storage
 
 log = logging.getLogger("monitor")
@@ -42,26 +44,29 @@ def coletar(produto: Produto, lojas: list[str]) -> tuple[list[Offer], list[str]]
     for loja in lojas:
         try:
             brutas = get_scraper(loja)(produto.busca)
+        except LojaDesativada as e:
+            log.info("%s", e)
+            continue
         except Exception as e:  # uma loja com problema não derruba as outras
             log.exception("Falha na loja %s (%s)", loja, produto.nome)
             problemas.append(f"{loja}: {type(e).__name__}")
             continue
-        validas = []
-        for o in brutas:
-            preco = o.preco_por_tipo(produto.tipo_preco)
-            if oferta_valida(o.titulo, preco, produto):
-                o.produto, o.preco = produto.nome, preco
-                validas.append(o)
+        validas = [
+            replace(o, produto=produto.nome, preco=preco)
+            for o in brutas
+            if (preco := preco_valido(o, produto)) is not None
+        ]
         log.info("%s | %s: %d resultados, %d válidos", produto.nome, loja, len(brutas), len(validas))
-        if not brutas and loja != "mercadolivre":
+        if not brutas:
             problemas.append(f"{loja}: busca sem nenhum resultado (layout mudou?)")
         ofertas.extend(validas)
     return ofertas, problemas
 
 
-def decidir_alertas(ofertas: list[Offer], produto: Produto, menor_anterior: float | None) -> list[tuple[Offer, str]]:
-    """Retorna (oferta, motivo), com motivo "alvo" (abaixo do preço alvo) ou "minimo" (novo mínimo histórico)."""
-    alertas: list[tuple[Offer, str]] = []
+def decidir_alertas(
+    ofertas: list[Offer], produto: Produto, menor_anterior: float | None
+) -> list[tuple[Offer, mensagens.Motivo]]:
+    alertas: list[tuple[Offer, mensagens.Motivo]] = []
     ordenadas = sorted(ofertas, key=lambda o: o.preco)
     for o in ordenadas:
         if o.preco <= produto.preco_alvo:

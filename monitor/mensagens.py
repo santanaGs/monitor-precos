@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from .config import Produto
 from .models import Offer
 from .notifier import esc, fmt_brl, link
 
 MAX_TITULO = 90
+# por que o alerta foi disparado: ficou abaixo do preço alvo, ou é um novo menor preço histórico
+Motivo = Literal["alvo", "minimo"]
 
 
 def _titulo(o: Offer) -> str:
@@ -33,19 +36,20 @@ def _linhas_preco(o: Offer, produto: Produto) -> list[str]:
     return linhas
 
 
-def _linha_alvo(preco: float, produto: Produto) -> str:
+def _status_alvo(preco: float, produto: Produto) -> str:
     dif = preco - produto.preco_alvo
-    if dif <= 0:
-        return f"🎯 Alvo {fmt_brl(produto.preco_alvo)} · <b>{fmt_brl(-dif)} abaixo</b> ✅"
-    return f"🎯 Alvo {fmt_brl(produto.preco_alvo)} · faltam {fmt_brl(dif)}"
+    return f"<b>{fmt_brl(-dif)} abaixo</b> ✅" if dif <= 0 else f"faltam {fmt_brl(dif)}"
+
+
+def _linha_alvo(preco: float, produto: Produto) -> str:
+    return f"🎯 Alvo {fmt_brl(produto.preco_alvo)} · {_status_alvo(preco, produto)}"
 
 
 def _pct(novo: float, antigo: float) -> str:
     return f"{(novo - antigo) / antigo * 100:+.1f}%".replace(".", ",").replace("-", "−")
 
 
-def alerta(o: Offer, produto: Produto, motivo: str, menor_anterior: float | None) -> str:
-    """motivo: 'alvo' (ficou abaixo do preço alvo) ou 'minimo' (novo menor preço histórico)."""
+def alerta(o: Offer, produto: Produto, motivo: Motivo, menor_anterior: float | None) -> str:
     cabecalho = "🔥 <b>PREÇO ABAIXO DO ALVO!</b>" if motivo == "alvo" else "📉 <b>NOVO MENOR PREÇO</b>"
     linhas = [cabecalho, f"🛒 <b>{esc(produto.nome)}</b>", ""]
     linhas += _linhas_preco(o, produto)
@@ -79,16 +83,12 @@ def resumo(blocos: list[tuple[Produto, list[tuple[str, float, str]], float | Non
     for produto, menores, historico, problemas in blocos:
         linhas += ["", f"🛒 <b>{esc(produto.nome)}</b>",
                    f"<i>{produto.descricao_preco} · alvo {fmt_brl(produto.preco_alvo)}</i>"]
-        if not menores:
+        if menores:
+            loja, preco, url = menores[0]
+            linhas.append(f"🥇 {link(url, loja)}: <b>{fmt_brl(preco)}</b> · {_status_alvo(preco, produto)}")
+            linhas += [f"▫️ {link(url, loja)}: {fmt_brl(preco)}" for loja, preco, url in menores[1:]]
+        else:
             linhas.append("Nenhuma oferta nas últimas 24h.")
-        for i, (loja, preco, url) in enumerate(menores):
-            marca = "🥇" if i == 0 else "▫️"
-            texto = f"{marca} {link(url, loja)}: <b>{fmt_brl(preco)}</b>" if i == 0 else \
-                f"{marca} {link(url, loja)}: {fmt_brl(preco)}"
-            if i == 0:
-                dif = preco - produto.preco_alvo
-                texto += " ✅ abaixo do alvo!" if dif <= 0 else f" (faltam {fmt_brl(dif)})"
-            linhas.append(texto)
         if historico:
             linhas.append(f"📉 Menor já visto: {fmt_brl(historico)}")
         for p in problemas:
