@@ -84,11 +84,15 @@ O `agendar.bat` também liga um bot que responde na hora, rodando em segundo pla
 | Comando | O que faz |
 |---|---|
 | `/precos` | melhor preço atual de cada produto, por loja |
+| `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |
 | `/remover gta` | para de monitorar o produto (o histórico continua salvo) |
 | `/pausar 12h` | silencia os alertas (`30m`, `12h`, `2d`; padrão 24h) |
 | `/retomar` | volta a enviar os alertas |
 | `/ajuda` | lista os comandos |
+
+**`/add` passo a passo.** O bot pergunta o nome (como você pesquisaria na loja, ex.: `gta 6 xbox`), o preço alvo e se o alvo vale para o preço à vista ou para o parcelado. Depois **pesquisa nas lojas na hora** e mostra os anúncios que passaram no filtro automático. Se aparecer anúncio errado, mande palavras para excluir (ex.: `suporte, digital`) e veja a lista de novo. Toque em **Salvar** quando estiver bom.
+O filtro automático exige todas as palavras do nome, já com variações comuns (`6` ↔ `vi`, `ps5` ↔ `playstation 5`, `gta` ↔ `grand theft auto`). Ele exclui usados e recondicionados e aceita preços de 50% a 400% do alvo. Para ajustes finos, edite o bloco do produto no `config.toml`. `/cancelar` desiste no meio.
 
 Para o produto, basta um pedaço do nome. O bot só obedece ao chat do `TELEGRAM_CHAT_ID`. Quando ele muda o `config.toml`, os comentários são preservados e o arquivo anterior fica salvo em `config.toml.bak`. As mudanças valem a partir da próxima verificação. O log do bot fica em `logs\bot.log`.
 

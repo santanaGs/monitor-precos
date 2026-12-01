@@ -20,8 +20,9 @@ import httpx
 
 from . import mensagens
 from .config import ROOT, load_config
-from .config_edit import ErroComando, encontrar_produto, mudar_alvo, remover_produto
+from .config_edit import ErroComando, encontrar_produto, mudar_alvo, parse_valor, remover_produto
 from .notifier import esc, fmt_brl, send_telegram
+from .novo_produto import ConversaAdd, Resposta, buscar_em_todas
 from .storage import Storage
 
 log = logging.getLogger("monitor.bot")
@@ -31,31 +32,20 @@ PAUSA_PADRAO = timedelta(hours=24)
 
 COMANDOS = {
     "precos": "Melhor preço atual de cada produto",
+    "add": "Começa a monitorar um produto novo",
     "alvo": "Muda o preço alvo. Ex.: /alvo gta 280",
     "remover": "Para de monitorar um produto. Ex.: /remover gta",
     "pausar": "Silencia os alertas. Ex.: /pausar 12h (padrão 24h)",
     "retomar": "Volta a enviar os alertas",
+    "cancelar": "Cancela o /add em andamento",
     "ajuda": "Lista os comandos",
 }
 
+# conversa do /add em andamento (o bot só atende um chat, então basta uma)
+_conversa: ConversaAdd | None = None
+
 
 # ---------------------------------------------------------------- comandos
-
-
-def parse_valor(texto: str) -> float:
-    """'280', '280,50', 'R$ 1.600', '1600.00' -> float"""
-    s = texto.lower().replace("r$", "").strip()
-    if "," in s:
-        s = s.replace(".", "").replace(",", ".")
-    elif not re.fullmatch(r"\d+\.\d{1,2}", s):
-        s = s.replace(".", "")
-    try:
-        valor = float(s)
-    except ValueError:
-        raise ErroComando(f"“{esc(texto)}” não é um valor. Ex.: <code>/alvo gta 280</code>") from None
-    if valor <= 0:
-        raise ErroComando("O preço alvo precisa ser maior que zero.")
-    return valor
 
 
 def parse_duracao(texto: str) -> timedelta:
@@ -117,28 +107,58 @@ def cmd_retomar(_args: str, db: Storage, _path: Path) -> str:
     return "▶️ Alertas de volta!" if estava else "Os alertas já estavam ligados. 👍"
 
 
+def cmd_add(args: str, _db: Storage, path: Path) -> Resposta:
+    global _conversa
+    _conversa = ConversaAdd(config_path=path, buscar=buscar_em_todas(load_config(path).lojas))
+    return _conversa.iniciar(args)
+
+
+def cmd_cancelar(_args: str, _db: Storage, _path: Path) -> str:
+    global _conversa
+    if not _conversa:
+        return "Não há nada em andamento para cancelar."
+    _conversa = None
+    return "Ok, cancelado. Nada foi adicionado."
+
+
 HANDLERS = {
     "precos": cmd_precos, "preco": cmd_precos,
+    "add": cmd_add, "adicionar": cmd_add,
     "alvo": cmd_alvo,
     "remover": cmd_remover,
     "pausar": cmd_pausar,
     "retomar": cmd_retomar,
+    "cancelar": cmd_cancelar,
     "ajuda": cmd_ajuda, "start": cmd_ajuda, "help": cmd_ajuda,
 }
 
 
-def responder(texto: str, db: Storage, path: Path = CONFIG_PATH) -> str | None:
-    """Resposta para uma mensagem recebida, ou None se não for um comando."""
+def _continuar_conversa(texto: str, avisar) -> Resposta:
+    global _conversa
+    resposta = _conversa.responder(texto, avisar)
+    if _conversa.terminou:
+        _conversa = None
+    return resposta
+
+
+def responder(texto: str, db: Storage, path: Path = CONFIG_PATH, avisar=lambda t: None) -> Resposta:
+    """Resposta para uma mensagem recebida. `avisar` manda mensagens intermediárias (ex.: "pesquisando...")."""
+    global _conversa
+    if _conversa and _conversa.expirada:
+        _conversa = None
     m = re.fullmatch(r"/(\w+)(?:@\w+)?\s*(.*)", texto.strip(), re.S)
-    if not m:
-        return "Não entendi. Mande /ajuda para ver os comandos."
-    handler = HANDLERS.get(m.group(1).lower())
-    if not handler:
-        return f"Comando desconhecido: /{esc(m.group(1))}\nMande /ajuda para ver os comandos."
     try:
-        return handler(m.group(2).strip(), db, path)
-    except ErroComando as e:
-        return f"⚠️ {e}"
+        if not m:
+            if _conversa:
+                return _continuar_conversa(texto, avisar)
+            return Resposta("Não entendi. Mande /ajuda para ver os comandos.")
+        handler = HANDLERS.get(m.group(1).lower())
+        if not handler:
+            return Resposta(f"Comando desconhecido: /{esc(m.group(1))}\nMande /ajuda para ver os comandos.")
+        resposta = handler(m.group(2).strip(), db, path)
+        return resposta if isinstance(resposta, Resposta) else Resposta(resposta)
+    except ErroComando as e:  # a conversa (se houver) continua na mesma etapa
+        return Resposta(f"⚠️ {e}")
 
 
 # ---------------------------------------------------------------- loop do Telegram
@@ -161,16 +181,23 @@ def _processar(update: dict, cfg) -> None:
         log.warning("Ignorando mensagem de chat não autorizado %s", chat_id)
         return
     log.info("Comando recebido: %s", texto[:100])
+
+    def enviar(resposta: Resposta) -> None:
+        teclado = (
+            {"keyboard": [[{"text": b}] for b in resposta.botoes], "resize_keyboard": True, "one_time_keyboard": True}
+            if resposta.botoes else {"remove_keyboard": True}
+        )
+        send_telegram(cfg.telegram_token, cfg.telegram_chat_id, resposta.texto, reply_markup=teclado)
+
     db = Storage(cfg.db_path)
     try:
-        resposta = responder(texto, db)
+        resposta = responder(texto, db, avisar=lambda t: enviar(Resposta(t)))
     except Exception:
         log.exception("Erro ao processar %r", texto)
-        resposta = "❌ Deu um erro ao processar o comando. Veja logs/bot.log."
+        resposta = Resposta("❌ Deu um erro ao processar o comando. Veja logs/bot.log.")
     finally:
         db.close()
-    if resposta:
-        send_telegram(cfg.telegram_token, cfg.telegram_chat_id, resposta)
+    enviar(resposta)
 
 
 def rodar() -> int:

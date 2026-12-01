@@ -69,3 +69,14 @@ proibidas = [
   # condição
   "usado", "seminovo",
 ]
+
+[[produtos]]
+nome = "Mouse sem fio Logitech MX"
+busca = "Mouse sem fio Logitech MX"
+preco_alvo = 380.0
+tipo_preco = "avista"
+preco_min = 190.0
+preco_max = 1520.0
+queda_minima_pct = 3.0
+obrigatorias = ["mouse", "sem", "fio", "logitech", "mx"]
+proibidas = ["usado", "usada", "seminovo", "seminova", "recondicionado", "recondicionada", "vitrine", "mostruario", "defeito", "retirada de pecas"]

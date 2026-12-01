@@ -29,19 +29,23 @@ def db(tmp_path):
     s.close()
 
 
+def _r(texto, db, path, **kw):
+    return bot.responder(texto, db, path, **kw).texto
+
+
 def nomes(path):
     return [p.nome for p in load_config(path).produtos]
 
 
 def test_ajuda_e_desconhecido(db, cfg_path):
     for texto in ("/ajuda", "/start", "/ajuda@MeuBot_bot", "/xyz", "oi"):
-        html_ok(bot.responder(texto, db, cfg_path))
-    assert "/precos" in bot.responder("/ajuda", db, cfg_path)
+        html_ok(_r(texto, db, cfg_path))
+    assert "/precos" in _r("/ajuda", db, cfg_path)
 
 
 def test_alvo_muda_config_preservando_comentarios(db, cfg_path):
     antes = cfg_path.read_text(encoding="utf-8")
-    resposta = bot.responder("/alvo gta 280,50", db, cfg_path)
+    resposta = _r("/alvo gta 280,50", db, cfg_path)
     html_ok(resposta)
     assert "R$ 280,50" in resposta
     gta = next(p for p in load_config(cfg_path).produtos if p.nome.startswith("GTA"))
@@ -52,7 +56,7 @@ def test_alvo_muda_config_preservando_comentarios(db, cfg_path):
 
 
 def test_alvo_sem_valor_lista_alvos(db, cfg_path):
-    resposta = bot.responder("/alvo", db, cfg_path)
+    resposta = _r("/alvo", db, cfg_path)
     html_ok(resposta)
     assert "Alvos atuais" in resposta and "Teste &amp; Cia" in resposta
 
@@ -60,35 +64,35 @@ def test_alvo_sem_valor_lista_alvos(db, cfg_path):
 @pytest.mark.parametrize("comando", ["/alvo gta abc", "/alvo gta 0", "/alvo playstation 300", "/remover"])
 def test_erros_nao_mudam_config(db, cfg_path, comando):
     antes = cfg_path.read_text(encoding="utf-8")
-    html_ok(bot.responder(comando, db, cfg_path))
+    html_ok(_r(comando, db, cfg_path))
     assert cfg_path.read_text(encoding="utf-8") == antes
 
 
 def test_produto_ambiguo(db, cfg_path):
-    resposta = bot.responder("/remover t", db, cfg_path)  # "t" está em vários nomes
+    resposta = _r("/remover t", db, cfg_path)  # "t" está em vários nomes
     html_ok(resposta)
     assert "Mais de um" in resposta
     assert len(nomes(cfg_path)) == 3
 
 
 def test_remover(db, cfg_path):
-    html_ok(bot.responder("/remover cia", db, cfg_path))
+    html_ok(_r("/remover cia", db, cfg_path))
     assert nomes(cfg_path) == ["Nintendo Switch OLED", "GTA 6 (PS5, mídia física)"]
-    bot.responder("/remover gta", db, cfg_path)
-    resposta = bot.responder("/remover switch", db, cfg_path)  # último produto fica
+    _r("/remover gta", db, cfg_path)
+    resposta = _r("/remover switch", db, cfg_path)  # último produto fica
     assert "único produto" in resposta
     assert nomes(cfg_path) == ["Nintendo Switch OLED"]
 
 
 def test_pausar_e_retomar(db, cfg_path):
-    html_ok(bot.responder("/pausar 2d", db, cfg_path))
+    html_ok(_r("/pausar 2d", db, cfg_path))
     ate = db.pausado_ate()
     assert ate and timedelta(days=1, hours=23) < ate - datetime.now() <= timedelta(days=2)
-    assert "pausados" in bot.responder("/precos", db, cfg_path)
-    assert "de volta" in bot.responder("/retomar", db, cfg_path)
+    assert "pausados" in _r("/precos", db, cfg_path)
+    assert "de volta" in _r("/retomar", db, cfg_path)
     assert db.pausado_ate() is None
-    assert "já estavam" in bot.responder("/retomar", db, cfg_path)
-    assert "⚠️" in bot.responder("/pausar amanha", db, cfg_path)
+    assert "já estavam" in _r("/retomar", db, cfg_path)
+    assert "⚠️" in _r("/pausar amanha", db, cfg_path)
 
 
 def test_precos_usa_ultima_coleta(db, cfg_path):
@@ -97,7 +101,7 @@ def test_precos_usa_ultima_coleta(db, cfg_path):
                      produto="GTA 6 (PS5, mídia física)", coletado_em=velho)])
     db.salvar([Offer(loja="Amazon", titulo="t", url="https://a/2", preco_pix=417.57, preco=417.57,
                      produto="GTA 6 (PS5, mídia física)")])
-    resposta = bot.responder("/precos", db, cfg_path)
+    resposta = _r("/precos", db, cfg_path)
     html_ok(resposta)
     assert "R$ 417,57" in resposta  # preço atual, não o mínimo de 3h atrás
     assert "Menor já visto: R$ 250,00" in resposta
@@ -134,3 +138,87 @@ def test_monitor_respeita_pausa(tmp_path, monkeypatch, gta):
     s.close()
     main.executar(cfg, dry_run=False)
     assert any("ABAIXO DO ALVO" in t for t in enviados)  # depois da pausa o alerta sai
+
+
+# ---------------------------------------------------------------- /add
+
+
+def _ofertas_falsas(_termo):
+    def o(titulo, pix, parcelado=None, loja="Amazon"):
+        return Offer(loja=loja, titulo=titulo, url=f"https://x/{len(titulo)}{pix}", preco_pix=pix,
+                     preco_parcelado=parcelado, parcelas=10 if parcelado else None)
+    return [
+        o("Grand Theft Auto VI - Xbox Series X", 399.0, 429.0),
+        o("Jogo GTA 6 Xbox Series Mídia Física", 379.0, loja="Kabum"),
+        o("GTA VI Xbox Código Digital", 299.0),
+        o("Capa Controle Xbox GTA 6", 49.0),           # fora da faixa de preço
+        o("Grand Theft Auto VI - PlayStation 5", 417.0),  # outra plataforma
+        o("GTA 6 Xbox Usado", 250.0),                  # proibida padrão
+    ]
+
+
+@pytest.fixture
+def conversa(monkeypatch, db, cfg_path):
+    monkeypatch.setattr(bot, "buscar_em_todas", lambda lojas: _ofertas_falsas)
+    monkeypatch.setattr(bot, "_conversa", None)
+
+    def falar(texto):
+        resposta = bot.responder(texto, db, cfg_path, avisar=avisos.append)
+        html_ok(resposta.texto)
+        return resposta
+    avisos: list[str] = []
+    falar.avisos = avisos
+    return falar
+
+
+def test_obrigatorias_automaticas():
+    from monitor.novo_produto import obrigatorias_de
+    assert obrigatorias_de("GTA 6 para Xbox") == [["gta", "grand theft auto"], ["6", "vi"], "xbox"]
+    assert obrigatorias_de("AirPods Pro 2") == ["airpods", "pro", ["2", "ii"]]
+
+
+def test_add_fluxo_completo(conversa, cfg_path):
+    assert "O que você quer monitorar" in conversa("/add").texto
+    assert "preço alvo" in conversa("gta 6 xbox").texto
+    r = conversa("350")
+    assert r.botoes and len(r.botoes) == 2
+    previa = conversa("💰 À vista/PIX")
+    assert conversa.avisos and "Pesquisando" in conversa.avisos[0]
+    assert "6 anúncios encontrados, <b>3</b> passaram" in previa.texto  # xbox x2 + digital
+    assert previa.botoes == ["✅ Salvar", "❌ Cancelar"]
+
+    previa = conversa("digital, código")  # exclui o código digital
+    assert "<b>2</b> passaram" in previa.texto and "Código Digital" not in previa.texto
+    fim = conversa("✅ Salvar")
+    assert "adicionado" in fim.texto and fim.botoes is None
+    assert bot._conversa is None
+
+    novo = next(p for p in load_config(cfg_path).produtos if p.nome == "gta 6 xbox")
+    assert novo.preco_alvo == 350.0 and novo.tipo_preco == "avista"
+    assert novo.preco_min == 175.0 and novo.preco_max == 1400.0
+    assert "digital" in novo.proibidas and "usado" in novo.proibidas
+    assert "\n\n[[produtos]]\nnome = \"gta 6 xbox\"" in cfg_path.read_text(encoding="utf-8")
+
+
+def test_add_parcelado_com_nome_direto(conversa, cfg_path):
+    assert "preço alvo" in conversa("/add gta 6 xbox").texto
+    conversa("400")
+    previa = conversa("parcelado")
+    assert "<b>1</b> passaram" in previa.texto  # só o anúncio com parcelamento sem juros
+    conversa("salvar")
+    assert any(p.tipo_preco == "parcelado" for p in load_config(cfg_path).produtos if p.nome == "gta 6 xbox")
+
+
+def test_add_cancelar_e_erros(conversa, cfg_path):
+    antes = cfg_path.read_text(encoding="utf-8")
+    conversa("/add")
+    assert "Já monitoro" in conversa("Nintendo Switch OLED").texto
+    conversa("gta 6 xbox")
+    assert "⚠️" in conversa("barato").texto        # valor inválido: continua na etapa do alvo
+    assert "Comparar" in conversa("350").texto
+    assert "Escolha" in conversa("talvez").texto
+    assert "/precos" in conversa("/ajuda").texto    # outros comandos funcionam no meio da conversa
+    assert "cancelado" in conversa("/cancelar").texto
+    assert "Não entendi" in conversa("350").texto   # conversa acabou
+    assert cfg_path.read_text(encoding="utf-8") == antes
+    assert "nada em andamento" in conversa("/cancelar").texto

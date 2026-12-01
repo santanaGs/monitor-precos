@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -15,6 +16,22 @@ from .notifier import esc
 
 class ErroComando(Exception):
     """Erro com mensagem pronta para responder ao usuário."""
+
+
+def parse_valor(texto: str) -> float:
+    """'280', '280,50', 'R$ 1.600', '1600.00' -> float"""
+    s = texto.lower().replace("r$", "").strip()
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif not re.fullmatch(r"\d+\.\d{1,2}", s):
+        s = s.replace(".", "")
+    try:
+        valor = float(s)
+    except ValueError:
+        raise ErroComando(f"“{esc(texto)}” não é um valor. Ex.: <code>280</code> ou <code>1.600,00</code>") from None
+    if valor <= 0:
+        raise ErroComando("O preço alvo precisa ser maior que zero.")
+    return valor
 
 
 def encontrar_produto(cfg: Config, busca: str) -> Produto:
@@ -57,6 +74,19 @@ def _bloco(doc: tomlkit.TOMLDocument, nome: str):
 def mudar_alvo(path: Path, nome: str, valor: float) -> Config:
     doc = tomlkit.parse(path.read_text(encoding="utf-8"))
     _bloco(doc, nome)[1]["preco_alvo"] = float(valor)
+    return _salvar(path, doc)
+
+
+def adicionar_produto(path: Path, produto: Produto) -> Config:
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    if any(normalize(b["nome"]) == normalize(produto.nome) for b in doc["produtos"]):
+        raise ErroComando(f"Já existe um produto chamado “{esc(produto.nome)}”.")
+    doc["produtos"][-1].add(tomlkit.nl())  # linha em branco entre os blocos
+    bloco = tomlkit.table()
+    for campo in ("nome", "busca", "preco_alvo", "tipo_preco", "preco_min", "preco_max",
+                  "queda_minima_pct", "obrigatorias", "proibidas"):
+        bloco[campo] = getattr(produto, campo)
+    doc["produtos"].append(bloco)
     return _salvar(path, doc)
 
 

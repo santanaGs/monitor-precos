@@ -24,11 +24,11 @@ def _abrir_navegador():
 
         pw = sync_playwright().start()
         _navegador = (pw, pw.chromium.launch(headless=True))
-        atexit.register(_fechar_navegador)
+        atexit.register(fechar)
     return _navegador[1]
 
 
-def _fechar_navegador() -> None:
+def fechar() -> None:
     global _navegador
     if _navegador:
         pw, browser = _navegador
