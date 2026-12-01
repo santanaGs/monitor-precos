@@ -1,0 +1,66 @@
+"""Amazon.com.br: precisa de navegador (Playwright) porque recusa requisições simples."""
+from __future__ import annotations
+
+import logging
+from urllib.parse import quote_plus
+
+from selectolax.lexbor import LexborHTMLParser
+
+from ..models import Offer
+from .base import USER_AGENT, limpa, parse_brl, parse_parcelamento, run_cli
+
+log = logging.getLogger(__name__)
+LOJA = "Amazon"
+
+
+def _baixar_html(url: str) -> str:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(user_agent=USER_AGENT, locale="pt-BR", viewport={"width": 1366, "height": 900})
+            page = ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_selector('div[data-component-type="s-search-result"]', timeout=20000)
+            return page.content()
+        finally:
+            browser.close()
+
+
+def parse(html: str) -> list[Offer]:
+    tree = LexborHTMLParser(html)
+    vistos: dict[str, Offer] = {}
+    for r in tree.css('div[data-component-type="s-search-result"]'):
+        asin = r.attributes.get("data-asin")
+        h2 = r.css_first("h2")
+        preco_el = r.css_first(".a-price:not(.a-text-price) .a-offscreen")
+        if not asin or not h2 or not preco_el:
+            continue
+        preco_pix = parse_brl(preco_el.text())
+        # o preço em destaque é o à vista; o parcelado vem em "em até 12x de R$ 152,24 sem juros"
+        texto = r.text()
+        parc = parse_parcelamento(texto) if "sem juros" in texto else None
+        if preco_pix is None or not parc:
+            continue
+        n, valor = parc
+        oferta = Offer(
+            loja=LOJA,
+            titulo=limpa(h2.text()),
+            preco=round(n * valor, 2),
+            parcelas=n,
+            preco_pix=preco_pix,
+            url=f"https://www.amazon.com.br/dp/{asin}",
+        )
+        # o mesmo ASIN pode aparecer como patrocinado e orgânico
+        if asin not in vistos or oferta.preco < vistos[asin].preco:
+            vistos[asin] = oferta
+    return list(vistos.values())
+
+
+def buscar(termo: str) -> list[Offer]:
+    return parse(_baixar_html(f"https://www.amazon.com.br/s?k={quote_plus(termo)}"))
+
+
+if __name__ == "__main__":
+    run_cli(buscar)

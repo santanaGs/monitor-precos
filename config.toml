@@ -1,0 +1,36 @@
+# Termo pesquisado em cada loja
+busca = "nintendo switch oled"
+
+# Todos os preços são o TOTAL PARCELADO SEM JUROS (ofertas sem parcelamento sem juros são ignoradas).
+# Alerta sempre que achar um preço igual ou menor que este (R$)
+preco_alvo = 1600.00
+
+# Também alerta quando o preço for um novo mínimo histórico,
+# desde que caia pelo menos esta porcentagem abaixo do mínimo anterior
+queda_minima_pct = 3.0
+
+# Faixa de preço plausível para um Switch OLED novo (descarta acessórios e anúncios errados)
+preco_min = 1200.00
+preco_max = 4000.00
+
+# Não reenvia alerta da mesma oferta (mesma URL e preço) dentro deste período
+horas_antispam = 24
+
+# Envia um resumo diário com o menor preço de cada loja (na primeira execução após esta hora)
+resumo_diario = true
+hora_resumo = 9
+
+# Lojas ativas. "mercadolivre" só funciona com ML_CLIENT_ID/ML_CLIENT_SECRET no .env.
+# Magazine Luiza e Casas Bahia bloqueiam acesso automatizado (HTTP 403) e não estão incluídas.
+lojas = ["kabum", "amazon", "mercadolivre"]
+
+[filtro]
+obrigatorias = ["switch", "oled"]
+proibidas = [
+  # outros modelos / condição
+  "switch 2", "switch2", "lite", "usado", "recondicionado", "seminovo", "vitrine",
+  "mostruario", "mostruário", "defeito", "retirada de pecas", "retirada de peças",
+  # acessórios vendidos sozinhos (a faixa de preço já pega a maioria)
+  "capa", "pelicula", "película", "estojo", "bolsa", "skin", "adesivo", "protetor",
+  "somente dock", "apenas dock", "so a tela", "só a tela", "tela lcd", "carcaca", "carcaça",
+]

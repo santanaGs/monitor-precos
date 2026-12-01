@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+import re
+
+import httpx
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept-Language": "pt-BR,pt;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+}
+
+
+def http_client() -> httpx.Client:
+    return httpx.Client(headers=HEADERS, follow_redirects=True, timeout=30)
+
+
+def parse_brl(texto: str) -> float | None:
+    """'R$ 2.137,50' -> 2137.5"""
+    m = re.search(r"\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+(?:,\d{2})?", texto.replace("\xa0", " "))
+    if not m:
+        return None
+    return float(m.group(0).replace(".", "").replace(",", "."))
+
+
+def parse_parcelamento(texto: str) -> tuple[int, float] | None:
+    """'em até 12x de R$ 152,24 sem juros' -> (12, 152.24)"""
+    m = re.search(r"(\d{1,2})\s*x\s*de\s*R\$\s*([\d.]+,\d{2})", texto.replace("\xa0", " "), re.I)
+    if not m:
+        return None
+    return int(m.group(1)), parse_brl(m.group(2))
+
+
+def limpa(texto: str) -> str:
+    return re.sub(r"\s+", " ", texto.replace("�", "")).strip()
+
+
+def run_cli(buscar) -> None:
+    """Modo de teste: `python -m monitor.scrapers.<loja>` imprime as ofertas encontradas."""
+    import logging
+    import sys
+
+    from ..config import load_config
+    from ..filters import is_switch_oled
+
+    sys.stdout.reconfigure(encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    cfg = load_config()
+    ofertas = buscar(cfg.busca)
+    print(f"{len(ofertas)} ofertas brutas")
+    for o in sorted(ofertas, key=lambda o: o.preco):
+        ok = is_switch_oled(o.titulo, o.preco, cfg.obrigatorias, cfg.proibidas, cfg.preco_min, cfg.preco_max)
+        print(("OK   " if ok else "skip ") + str(o))
