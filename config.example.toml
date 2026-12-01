@@ -13,9 +13,10 @@ horas_antispam = 24
 resumo_diario = true
 hora_resumo = 9
 
-# A cada verificação (de 30 em 30 min), manda o menor preço de cada produto em cada loja,
-# mesmo que nada tenha mudado. Com false, só chegam os alertas (preço no alvo ou novo mínimo).
-enviar_toda_verificacao = false
+# De quanto em quanto tempo (em minutos) mandar o menor preço de cada produto em cada loja,
+# mesmo que nada tenha mudado. Ex.: 30, 120 (2h), 360 (6h). 0 = só os alertas (preço no alvo ou novo mínimo).
+# Também dá para mudar pelo Telegram: /frequencia 2h
+intervalo_precos = 0
 
 # Lojas ativas. "mercadolivre" só funciona com ML_CLIENT_ID/ML_CLIENT_SECRET no .env.
 # Magazine Luiza, Casas Bahia, Pichau, Terabyte e Extra bloqueiam acesso automatizado (HTTP 403).

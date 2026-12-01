@@ -317,3 +317,59 @@ def test_proximo(db, cfg_path, monkeypatch):
 
     db.pausar(datetime.now() + timedelta(hours=2))
     assert "pausadas" in _r("/proximo", db, cfg_path)
+
+
+def test_frequencia(db, cfg_path):
+    texto = _r("/frequencia", db, cfg_path)
+    html_ok(texto)
+    assert "só alertas" in texto  # o exemplo vem com intervalo_precos = 0
+    assert bot.responder("/frequencia", db, cfg_path).botoes
+
+    html_ok(_r("/frequencia 2h", db, cfg_path))
+    assert load_config(cfg_path).intervalo_precos == 120
+    assert "a cada 2h" in _r("/frequencia", db, cfg_path)
+    assert "# De quanto em quanto tempo" in cfg_path.read_text(encoding="utf-8")  # comentários preservados
+
+    _r("/frequencia 1d", db, cfg_path)
+    assert load_config(cfg_path).intervalo_precos == 1440
+    _r("/frequencia alertas", db, cfg_path)
+    assert load_config(cfg_path).intervalo_precos == 0
+
+    assert "mínimo" in _r("/frequencia 10m", db, cfg_path)
+    assert "⚠️" in _r("/frequencia toda hora", db, cfg_path)
+    assert load_config(cfg_path).intervalo_precos == 0
+
+
+def test_frequencia_em_config_antigo(db, tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('lojas = ["kabum"]\n\n[[produtos]]\nnome = "X"\nbusca = "x"\npreco_alvo = 10.0\n',
+                    encoding="utf-8")
+    _r("/frequencia 6h", db, path)
+    cfg = load_config(path)
+    assert cfg.intervalo_precos == 360 and len(cfg.produtos) == 1
+
+
+def test_hora_de_enviar_precos():
+    from dataclasses import replace
+    from monitor.main import hora_de_enviar_precos
+    cfg = load_config(ROOT / "config.example.toml")
+    agora = datetime(2026, 12, 1, 20, 35, 25)
+    assert not hora_de_enviar_precos(replace(cfg, intervalo_precos=0), None, agora)
+    a_cada_30 = replace(cfg, intervalo_precos=30)
+    assert hora_de_enviar_precos(a_cada_30, None, agora)
+    assert hora_de_enviar_precos(a_cada_30, "2026-12-01T20:05:58", agora)  # 29,5 min: dentro da folga
+    a_cada_2h = replace(cfg, intervalo_precos=120)
+    assert not hora_de_enviar_precos(a_cada_2h, "2026-12-01T19:05:00", agora)
+    assert hora_de_enviar_precos(a_cada_2h, "2026-12-01T18:35:30", agora)
+
+
+def test_proximo_mostra_envio_de_precos(db, cfg_path, monkeypatch):
+    proxima = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=10)
+    monkeypatch.setattr(bot, "proxima_verificacao", lambda: proxima)
+    assert "Próximo envio dos menores preços" not in _r("/proximo", db, cfg_path)
+    _r("/frequencia 2h", db, cfg_path)
+    db.set_meta("ultimo_envio_precos", (proxima - timedelta(minutes=10)).isoformat(timespec="seconds"))
+    texto = _r("/proximo", db, cfg_path)
+    html_ok(texto)
+    esperado = bot.primeira_verificacao_apos(proxima, proxima + timedelta(minutes=105))
+    assert "Próximo envio dos menores preços" in texto and f"{esperado:%H:%M}" in texto and "a cada 2h" in texto

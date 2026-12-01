@@ -27,6 +27,17 @@ from .storage import Storage
 
 log = logging.getLogger("monitor")
 MAX_ALERTAS_POR_PRODUTO = 5
+# as execuções agendadas não caem exatamente a cada 30 min; sem folga, "a cada 30 min" viraria a cada 1h
+FOLGA_INTERVALO = timedelta(minutes=5)
+
+
+def hora_de_enviar_precos(cfg: Config, ultimo_envio: str | None, agora: datetime | None = None) -> bool:
+    if cfg.intervalo_precos <= 0:
+        return False
+    if not ultimo_envio:
+        return True
+    agora = agora or datetime.now()
+    return agora - datetime.fromisoformat(ultimo_envio) >= timedelta(minutes=cfg.intervalo_precos) - FOLGA_INTERVALO
 
 
 class FormatterSemSegredos(logging.Formatter):
@@ -142,7 +153,7 @@ def executar(cfg: Config, dry_run: bool) -> int:
     total = 0
     problemas: dict[str, list[str]] = {}
     status_lojas: dict[str, dict] = {}
-    blocos: list[mensagens.Bloco] = []  # menores preços desta verificação (enviar_toda_verificacao)
+    blocos: list[mensagens.Bloco] = []  # menores preços desta verificação (intervalo_precos)
     try:
         for produto in cfg.produtos:
             menor_anterior = db.menor_preco_historico(produto.nome)
@@ -174,9 +185,10 @@ def executar(cfg: Config, dry_run: bool) -> int:
         if not dry_run:
             db.salvar_status(status_lojas)
 
-        if cfg.enviar_toda_verificacao:
-            enviar(mensagens.resumo(blocos, titulo="🔎 <b>Menores preços agora</b>",
-                                    vazio="Nenhuma oferta encontrada nesta verificação."))
+        if hora_de_enviar_precos(cfg, db.get_meta("ultimo_envio_precos")):
+            if enviar(mensagens.resumo(blocos, titulo="🔎 <b>Menores preços agora</b>",
+                                       vazio="Nenhuma oferta encontrada nesta verificação.")) and not dry_run:
+                db.set_meta("ultimo_envio_precos", datetime.now().isoformat(timespec="seconds"))
 
         hoje = date.today().isoformat()
         if cfg.resumo_diario and datetime.now().hour >= cfg.hora_resumo and db.get_meta("ultimo_resumo") != hoje:

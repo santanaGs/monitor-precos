@@ -38,7 +38,8 @@ class Config:
     produtos: list[Produto]
     horas_antispam: int = 24
     resumo_diario: bool = True
-    enviar_toda_verificacao: bool = False
+    # de quanto em quanto tempo (minutos) mandar os menores preços, mesmo sem mudança; 0 = só alertas
+    intervalo_precos: int = 0
     hora_resumo: int = 9
     lojas: list[str] = field(default_factory=lambda: ["kabum", "amazon"])
     telegram_token: str | None = None
@@ -71,6 +72,8 @@ def load_config(path: Path | None = None) -> Config:
     if len(set(nomes)) != len(nomes):
         raise ValueError("Cada [[produtos]] precisa de um 'nome' diferente")
     cfg = Config(produtos=produtos, **data)
+    if cfg.intervalo_precos < 0:
+        raise ValueError("intervalo_precos não pode ser negativo (0 = só alertas)")
     cfg.telegram_token = os.getenv("TELEGRAM_BOT_TOKEN") or None
     cfg.telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID") or None
     return cfg

@@ -8,7 +8,7 @@ Para cada produto que você configurar, o monitor:
 - guarda o histórico de preços em `precos.db` (SQLite);
 - avisa no Telegram quando o preço fica **igual ou abaixo do seu preço alvo**, ou quando aparece um **novo menor preço histórico**.
 
-Também manda um **resumo diário** com o menor preço de cada produto em cada loja. Se quiser receber esses menores preços **a cada verificação**, mesmo sem mudança, use `enviar_toda_verificacao = true` no `config.toml`.
+Também manda um **resumo diário** com o menor preço de cada produto em cada loja. Se quiser receber esses menores preços com mais frequência (a cada 30 min, 2h, 6h...), mesmo sem mudança, use `/frequencia` no Telegram (ou `intervalo_precos` no `config.toml`).
 
 O exemplo (`config.example.toml`) monitora um **Nintendo Switch OLED** e o **GTA 6 para PS5**. Troque pelos produtos que você quiser, no arquivo ou pelo Telegram (`/add`).
 
@@ -97,6 +97,7 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 | `/precos` | melhor preço atual de cada produto, por loja |
 | `/status` | quando foi a última verificação e como está cada loja (avisa se o monitor parou) |
 | `/proximo` | horário da próxima verificação e do próximo resumo diário (também `/quando`) |
+| `/frequencia 2h` | de quanto em quanto tempo receber os menores preços, mesmo sem mudança (`30m`, `2h`, `6h`, `1d`, ou `alertas` para só os alertas). Sem valor: mostra botões |
 | `/grafico gta 7` | gráfico do histórico de preços por loja, com o alvo marcado (dias opcional, padrão 30) |
 | `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |

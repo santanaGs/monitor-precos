@@ -21,7 +21,9 @@ import httpx
 
 from . import mensagens
 from .config import ROOT, load_config
-from .config_edit import ErroComando, encontrar_produto, mudar_alvo, parse_valor, remover_produto
+from .config_edit import (ErroComando, encontrar_produto, mudar_alvo, mudar_intervalo_precos, parse_valor,
+                          remover_produto)
+from .main import FOLGA_INTERVALO
 from .notifier import esc, fmt_brl, send_photo, send_telegram
 from .novo_produto import ConversaAdd, Resposta, buscar_em_todas
 from .storage import Storage
@@ -45,6 +47,7 @@ COMANDOS = {
     "retomar": "Volta a enviar os alertas",
     "status": "O monitor está rodando? Como estão as lojas?",
     "proximo": "Quando é a próxima verificação e o próximo resumo",
+    "frequencia": "De quanto em quanto tempo receber os preços. Ex.: /frequencia 2h",
     "cancelar": "Cancela o /add em andamento",
     "ajuda": "Lista os comandos",
 }
@@ -56,11 +59,12 @@ _conversa: ConversaAdd | None = None
 # ---------------------------------------------------------------- comandos
 
 
-def parse_duracao(texto: str) -> timedelta:
+def parse_duracao(texto: str, comando: str = "pausar") -> timedelta:
     """'12h', '2d', '30m', '12' (horas) -> timedelta"""
     m = re.fullmatch(r"(\d+)\s*([hdm]?)", texto.strip().lower())
     if not m or int(m.group(1)) == 0:
-        raise ErroComando("Use, por exemplo, <code>/pausar 12h</code>, <code>/pausar 2d</code> ou <code>/pausar 30m</code>.")
+        raise ErroComando(f"Use, por exemplo, <code>/{comando} 12h</code>, <code>/{comando} 2d</code> "
+                          f"ou <code>/{comando} 30m</code>.")
     n, unidade = int(m.group(1)), m.group(2) or "h"
     return {"h": timedelta(hours=n), "d": timedelta(days=n), "m": timedelta(minutes=n)}[unidade]
 
@@ -198,17 +202,31 @@ def proxima_verificacao() -> datetime | None:
         return None
 
 
-def horario_do_resumo(proxima: datetime, hora_resumo: int, ja_enviado_hoje: bool,
-                      agora: datetime | None = None) -> datetime:
-    """O resumo sai na primeira verificação a partir das `hora_resumo` horas: de hoje, ou de amanhã se já saiu.
-    `proxima` é a próxima verificação; as seguintes vêm de 30 em 30 minutos."""
-    agora = agora or datetime.now()
-    dia = agora.date() + timedelta(days=1) if ja_enviado_hoje else agora.date()
-    alvo = datetime.combine(dia, hora_do_dia(hora_resumo))
+def primeira_verificacao_apos(proxima: datetime, alvo: datetime) -> datetime:
+    """Primeira verificação a partir de `alvo`. `proxima` é a próxima; as seguintes vêm de 30 em 30 minutos."""
     if proxima >= alvo:
         return proxima
     passos = -(-(alvo - proxima) // INTERVALO_MONITOR)  # arredonda para cima
     return proxima + passos * INTERVALO_MONITOR
+
+
+def horario_do_resumo(proxima: datetime, hora_resumo: int, ja_enviado_hoje: bool,
+                      agora: datetime | None = None) -> datetime:
+    """O resumo sai na primeira verificação a partir das `hora_resumo` horas: de hoje, ou de amanhã se já saiu."""
+    agora = agora or datetime.now()
+    dia = agora.date() + timedelta(days=1) if ja_enviado_hoje else agora.date()
+    return primeira_verificacao_apos(proxima, datetime.combine(dia, hora_do_dia(hora_resumo)))
+
+
+def _descrever_intervalo(minutos: int) -> str:
+    if minutos <= 0:
+        return "só alertas"
+    if minutos % 1440 == 0:
+        n = minutos // 1440
+        return f"a cada {n} dias" if n > 1 else "1 vez por dia"
+    if minutos % 60 == 0:
+        return f"a cada {minutos // 60}h"
+    return f"a cada {minutos} min"
 
 
 def _quando(momento: datetime) -> str:
@@ -237,6 +255,12 @@ def cmd_proximo(_args: str, db: Storage, path: Path) -> str:
                   f"{' (aprox.)' if aproximado else ''} · em {minutos} min")
     linhas.append("<i>Os alertas chegam logo depois de uma verificação, se algum preço ficar abaixo do "
                   "alvo ou bater um novo mínimo.</i>")
+    if cfg.intervalo_precos > 0:
+        ultimo = db.get_meta("ultimo_envio_precos")
+        alvo = (datetime.fromisoformat(ultimo) + timedelta(minutes=cfg.intervalo_precos) - FOLGA_INTERVALO
+                if ultimo else proxima)
+        linhas.append(f"💲 Próximo envio dos menores preços: <b>{_quando(primeira_verificacao_apos(proxima, alvo))}</b>"
+                      f" ({_descrever_intervalo(cfg.intervalo_precos)}, /frequencia para mudar)")
     linhas.append("")
     if cfg.resumo_diario:
         ja_saiu = db.get_meta("ultimo_resumo") == datetime.now().date().isoformat()
@@ -248,6 +272,34 @@ def cmd_proximo(_args: str, db: Storage, path: Path) -> str:
         linhas.append(f"\n⏸️ Mensagens pausadas até {ate:%d/%m %H:%M}: até lá nada é enviado (/retomar para voltar).")
     linhas.append("\n💲 Para ver os preços agora: /precos")
     return "\n".join(linhas)
+
+
+OPCOES_FREQUENCIA = ["/frequencia 30m", "/frequencia 2h", "/frequencia 6h", "/frequencia 1d",
+                     "/frequencia alertas"]
+SO_ALERTAS = {"alertas", "alerta", "off", "desligar", "nunca", "0"}
+
+
+def cmd_frequencia(args: str, _db: Storage, path: Path) -> str | Resposta:
+    if not args.strip():
+        atual = load_config(path).intervalo_precos
+        return Resposta(
+            f"🔔 <b>Envio dos menores preços</b>: {_descrever_intervalo(atual)}\n\n"
+            "Escolha de quanto em quanto tempo receber o menor preço de cada produto, mesmo sem mudança. "
+            "Com <b>alertas</b>, só chega mensagem quando um preço atinge o alvo ou bate um novo mínimo.\n"
+            "<i>O monitor continua verificando a cada 30 min, então os alertas sempre chegam na hora.</i>",
+            botoes=OPCOES_FREQUENCIA,
+        )
+    if args.strip().lower() in SO_ALERTAS:
+        minutos = 0
+    else:
+        minutos = int(parse_duracao(args, "frequencia").total_seconds() // 60)
+        if minutos < INTERVALO_MONITOR.total_seconds() // 60:
+            raise ErroComando("O monitor verifica a cada 30 min, então o mínimo é <code>/frequencia 30m</code>.")
+    mudar_intervalo_precos(path, minutos)
+    if minutos == 0:
+        return "🔕 Pronto: agora só chegam os <b>alertas</b> (preço no alvo ou novo mínimo) e o resumo diário."
+    return (f"🔔 Pronto: vou mandar os menores preços <b>{_descrever_intervalo(minutos)}</b>.\n"
+            "<i>Os alertas de alvo continuam chegando na hora.</i>")
 
 
 def cmd_add(args: str, _db: Storage, path: Path) -> Resposta:
@@ -274,6 +326,7 @@ HANDLERS = {
     "retomar": cmd_retomar,
     "cancelar": cmd_cancelar,
     "status": cmd_status,
+    "frequencia": cmd_frequencia, "intervalo": cmd_frequencia,
     "proximo": cmd_proximo, "quando": cmd_proximo, "horario": cmd_proximo,
     "ajuda": cmd_ajuda, "start": cmd_ajuda, "help": cmd_ajuda,
 }

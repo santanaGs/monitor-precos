@@ -96,3 +96,12 @@ def remover_produto(path: Path, nome: str) -> Config:
         raise ErroComando("Esse é o único produto monitorado; precisa ficar pelo menos um.")
     del doc["produtos"][_bloco(doc, nome)[0]]
     return _salvar(path, doc)
+
+
+def mudar_intervalo_precos(path: Path, minutos: int) -> Config:
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    if "intervalo_precos" in doc:
+        doc["intervalo_precos"] = int(minutos)
+    else:  # config antigo: a opção entra antes dos [[produtos]], senão viraria campo do último produto
+        doc.add("intervalo_precos", int(minutos))
+    return _salvar(path, doc)
