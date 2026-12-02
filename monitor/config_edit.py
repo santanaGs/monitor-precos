@@ -98,10 +98,11 @@ def remover_produto(path: Path, nome: str) -> Config:
     return _salvar(path, doc)
 
 
-def mudar_intervalo_precos(path: Path, minutos: int) -> Config:
+def mudar_opcao(path: Path, chave: str, valor: int | bool) -> Config:
+    """Muda uma opção geral (do topo do config.toml)."""
     doc = tomlkit.parse(path.read_text(encoding="utf-8"))
-    if "intervalo_precos" in doc:
-        doc["intervalo_precos"] = int(minutos)
+    if chave in doc:
+        doc[chave] = valor
     else:  # config antigo: a opção entra antes dos [[produtos]], senão viraria campo do último produto
-        doc.add("intervalo_precos", int(minutos))
+        doc.add(chave, valor)
     return _salvar(path, doc)

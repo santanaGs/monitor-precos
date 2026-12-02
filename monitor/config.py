@@ -40,6 +40,8 @@ class Config:
     resumo_diario: bool = True
     # de quanto em quanto tempo (minutos) mandar os menores preços, mesmo sem mudança; 0 = só alertas
     intervalo_precos: int = 0
+    # no envio de preços, pula quando nada mudou desde o último envio
+    so_com_mudanca: bool = False
     hora_resumo: int = 9
     lojas: list[str] = field(default_factory=lambda: ["kabum", "amazon"])
     telegram_token: str | None = None

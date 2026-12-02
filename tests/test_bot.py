@@ -373,3 +373,37 @@ def test_proximo_mostra_envio_de_precos(db, cfg_path, monkeypatch):
     html_ok(texto)
     esperado = bot.primeira_verificacao_apos(proxima, proxima + timedelta(minutes=105))
     assert "Próximo envio dos menores preços" in texto and f"{esperado:%H:%M}" in texto and "a cada 2h" in texto
+
+
+def test_frequencia_mudou_e_sempre(db, cfg_path):
+    texto = _r("/frequencia mudou", db, cfg_path)
+    html_ok(texto)
+    assert load_config(cfg_path).so_com_mudanca and "desligado" in texto  # exemplo vem com intervalo 0
+    _r("/frequencia 2h", db, cfg_path)
+    assert "algum preço mudar" in _r("/frequencia", db, cfg_path)
+    texto = _r("/frequencia sempre", db, cfg_path)
+    assert not load_config(cfg_path).so_com_mudanca and "desligado" not in texto
+
+
+def test_enviar_precos_so_com_mudanca(tmp_path, gta):
+    from dataclasses import replace
+    from monitor.main import enviar_precos
+    cfg = replace(load_config(ROOT / "config.example.toml"), intervalo_precos=30, so_com_mudanca=True)
+    s = Storage(tmp_path / "p.db")
+    enviados = []
+
+    def enviar(texto):
+        enviados.append(texto)
+        return True
+
+    blocos = [(gta, [("Amazon", 280.0, "https://a.com/1")], None, [])]
+    enviar_precos(s, cfg, blocos, enviar, False)
+    assert len(enviados) == 1  # primeiro envio sempre sai
+    hora = s.get_meta("ultimo_envio_precos")
+    enviar_precos(s, cfg, blocos, enviar, False)
+    assert len(enviados) == 1 and s.get_meta("ultimo_envio_precos") == hora  # igual: pula
+    enviar_precos(s, cfg, [(gta, [("Amazon", 270.0, "https://a.com/1")], None, [])], enviar, False)
+    assert len(enviados) == 2 and "⬇️ −R$ 10,00" in enviados[-1]
+    enviar_precos(s, replace(cfg, so_com_mudanca=False), [(gta, [("Amazon", 270.0, "u")], None, [])], enviar, False)
+    assert len(enviados) == 3  # "sempre": manda mesmo igual
+    s.close()

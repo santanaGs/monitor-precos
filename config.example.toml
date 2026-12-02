@@ -17,6 +17,9 @@ hora_resumo = 9
 # mesmo que nada tenha mudado. Ex.: 30, 120 (2h), 360 (6h). 0 = só os alertas (preço no alvo ou novo mínimo).
 # Também dá para mudar pelo Telegram: /frequencia 2h
 intervalo_precos = 0
+# Com true, o envio de preços é pulado quando nenhum preço mudou desde o último envio
+# (os alertas e o resumo diário continuam). Cada loja vem marcada com ⬇️ caiu, ⬆️ subiu ou 🆕 nova.
+so_com_mudanca = false
 
 # Lojas ativas. "mercadolivre" só funciona com ML_CLIENT_ID/ML_CLIENT_SECRET no .env.
 # Magazine Luiza, Casas Bahia, Pichau, Terabyte e Extra bloqueiam acesso automatizado (HTTP 403).

@@ -81,3 +81,17 @@ def test_menores_por_loja():
 
     r = menores_por_loja([of("Kabum", 500, "k1"), of("Amazon", 450, "a1"), of("Kabum", 400, "k2")])
     assert r == [("Kabum", 400, "k2"), ("Amazon", 450, "a1")]
+
+
+def test_resumo_marca_variacoes(switch, gta):
+    blocos = [
+        (switch, [("Amazon", 1800.0, "https://a.com/1"), ("Kabum", 2422.0, "https://k.com/2"),
+                  ("Carrefour", 2000.0, "https://c.com/3")], None, []),
+        (gta, [("Amazon", 280.0, "https://a.com/4")], None, []),
+    ]
+    anterior = {switch.nome: {"Amazon": 1826.88, "Kabum": 2400.0}}  # gta: produto novo, sem marcações
+    msg = mensagens.resumo(blocos, anterior=anterior)
+    html_ok(msg)
+    assert "⬇️ −R$ 26,88" in msg and "⬆️ +R$ 22,00" in msg and msg.count("🆕") == 1
+    assert "🆕" not in mensagens.resumo(blocos)  # sem envio anterior: sem marcações
+    assert mensagens.fotografia(blocos)[gta.nome] == {"Amazon": 280.0}

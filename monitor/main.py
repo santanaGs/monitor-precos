@@ -8,6 +8,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
@@ -137,6 +138,22 @@ def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> 
     return mensagens.resumo(blocos)
 
 
+def enviar_precos(db: Storage, cfg: Config, blocos: list[mensagens.Bloco], enviar, dry_run: bool) -> None:
+    """Envio periódico dos menores preços, marcando o que mudou desde o envio anterior."""
+    agora = mensagens.fotografia(blocos)
+    salvo = db.get_meta("ultimo_envio_precos_dados")
+    anterior: mensagens.Fotografia | None = json.loads(salvo) if salvo else None
+    if cfg.so_com_mudanca and anterior is not None and all(anterior.get(n) == v for n, v in agora.items()):
+        # sem registrar o horário: na próxima verificação confere de novo, e manda assim que algo mudar
+        log.info("Preços iguais aos do último envio: nada enviado (so_com_mudanca)")
+        return
+    texto = mensagens.resumo(blocos, titulo="🔎 <b>Menores preços agora</b>",
+                             vazio="Nenhuma oferta encontrada nesta verificação.", anterior=anterior)
+    if enviar(texto) and not dry_run:
+        db.set_meta("ultimo_envio_precos", datetime.now().isoformat(timespec="seconds"))
+        db.set_meta("ultimo_envio_precos_dados", json.dumps(agora, ensure_ascii=False))
+
+
 def executar(cfg: Config, dry_run: bool) -> int:
     db = Storage(cfg.db_path)
 
@@ -186,9 +203,7 @@ def executar(cfg: Config, dry_run: bool) -> int:
             db.salvar_status(status_lojas)
 
         if hora_de_enviar_precos(cfg, db.get_meta("ultimo_envio_precos")):
-            if enviar(mensagens.resumo(blocos, titulo="🔎 <b>Menores preços agora</b>",
-                                       vazio="Nenhuma oferta encontrada nesta verificação.")) and not dry_run:
-                db.set_meta("ultimo_envio_precos", datetime.now().isoformat(timespec="seconds"))
+            enviar_precos(db, cfg, blocos, enviar, dry_run)
 
         hoje = date.today().isoformat()
         if cfg.resumo_diario and datetime.now().hour >= cfg.hora_resumo and db.get_meta("ultimo_resumo") != hoje:

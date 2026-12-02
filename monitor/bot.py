@@ -21,8 +21,9 @@ import httpx
 
 from . import mensagens
 from .config import ROOT, load_config
-from .config_edit import (ErroComando, encontrar_produto, mudar_alvo, mudar_intervalo_precos, parse_valor,
+from .config_edit import (ErroComando, encontrar_produto, mudar_alvo, mudar_opcao, parse_valor,
                           remover_produto)
+from .filters import normalize
 from .main import FOLGA_INTERVALO
 from .notifier import esc, fmt_brl, send_photo, send_telegram
 from .novo_produto import ConversaAdd, Resposta, buscar_em_todas
@@ -275,27 +276,43 @@ def cmd_proximo(_args: str, db: Storage, path: Path) -> str:
 
 
 OPCOES_FREQUENCIA = ["/frequencia 30m", "/frequencia 2h", "/frequencia 6h", "/frequencia 1d",
-                     "/frequencia alertas"]
+                     "/frequencia mudou", "/frequencia sempre", "/frequencia alertas"]
 SO_ALERTAS = {"alertas", "alerta", "off", "desligar", "nunca", "0"}
+SO_COM_MUDANCA = {"mudou", "mudanca", "mudancas", "mudar", "quando mudar"}
+SEMPRE = {"sempre", "todas", "tudo"}
 
 
 def cmd_frequencia(args: str, _db: Storage, path: Path) -> str | Resposta:
-    if not args.strip():
-        atual = load_config(path).intervalo_precos
+    arg = normalize(args)
+    if not arg:
+        cfg = load_config(path)
+        quando = ("só quando algum preço mudar" if cfg.so_com_mudanca else "mesmo sem mudança")
         return Resposta(
-            f"🔔 <b>Envio dos menores preços</b>: {_descrever_intervalo(atual)}\n\n"
-            "Escolha de quanto em quanto tempo receber o menor preço de cada produto, mesmo sem mudança. "
-            "Com <b>alertas</b>, só chega mensagem quando um preço atinge o alvo ou bate um novo mínimo.\n"
+            f"🔔 <b>Envio dos menores preços</b>: {_descrever_intervalo(cfg.intervalo_precos)}"
+            f"{f', {quando}' if cfg.intervalo_precos else ''}\n\n"
+            "• <b>30m, 2h, 6h, 1d</b>: de quanto em quanto tempo receber o menor preço de cada produto\n"
+            "• <b>mudou</b>: só manda se algum preço mudou desde o último envio\n"
+            "• <b>sempre</b>: manda mesmo sem mudança\n"
+            "• <b>alertas</b>: só quando um preço atinge o alvo ou bate um novo mínimo\n\n"
+            "Cada loja vem marcada com ⬇️ (caiu), ⬆️ (subiu) ou 🆕 (nova) em relação ao envio anterior.\n"
             "<i>O monitor continua verificando a cada 30 min, então os alertas sempre chegam na hora.</i>",
             botoes=OPCOES_FREQUENCIA,
         )
-    if args.strip().lower() in SO_ALERTAS:
+    if arg in SO_COM_MUDANCA or arg in SEMPRE:
+        cfg = mudar_opcao(path, "so_com_mudanca", arg in SO_COM_MUDANCA)
+        aviso = ("" if cfg.intervalo_precos else
+                 "\n⚠️ O envio de preços está desligado (só alertas). Ligue com <code>/frequencia 2h</code>, por exemplo.")
+        if cfg.so_com_mudanca:
+            return ("🔔 Pronto: só mando os preços quando <b>algum mudar</b> desde o último envio.\n"
+                    "<i>O resumo diário continua chegando todo dia, mesmo sem mudança.</i>" + aviso)
+        return "🔔 Pronto: mando os preços <b>sempre</b>, mesmo sem mudança." + aviso
+    if arg in SO_ALERTAS:
         minutos = 0
     else:
         minutos = int(parse_duracao(args, "frequencia").total_seconds() // 60)
         if minutos < INTERVALO_MONITOR.total_seconds() // 60:
             raise ErroComando("O monitor verifica a cada 30 min, então o mínimo é <code>/frequencia 30m</code>.")
-    mudar_intervalo_precos(path, minutos)
+    mudar_opcao(path, "intervalo_precos", minutos)
     if minutos == 0:
         return "🔕 Pronto: agora só chegam os <b>alertas</b> (preço no alvo ou novo mínimo) e o resumo diário."
     return (f"🔔 Pronto: vou mandar os menores preços <b>{_descrever_intervalo(minutos)}</b>.\n"

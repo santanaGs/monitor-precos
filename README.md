@@ -97,7 +97,7 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 | `/precos` | melhor preço atual de cada produto, por loja |
 | `/status` | quando foi a última verificação e como está cada loja (avisa se o monitor parou) |
 | `/proximo` | horário da próxima verificação e do próximo resumo diário (também `/quando`) |
-| `/frequencia 2h` | de quanto em quanto tempo receber os menores preços, mesmo sem mudança (`30m`, `2h`, `6h`, `1d`, ou `alertas` para só os alertas). Sem valor: mostra botões |
+| `/frequencia 2h` | de quanto em quanto tempo receber os menores preços (`30m`, `2h`, `6h`, `1d`, ou `alertas` para só os alertas). `/frequencia mudou` manda só quando algum preço mudou; `/frequencia sempre`, mesmo sem mudança. Cada loja vem com ⬇️ caiu, ⬆️ subiu ou 🆕 nova. Sem valor: mostra botões |
 | `/grafico gta 7` | gráfico do histórico de preços por loja, com o alvo marcado (dias opcional, padrão 30) |
 | `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |

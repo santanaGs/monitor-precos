@@ -78,19 +78,41 @@ def inicio(o: Offer, produto: Produto) -> str:
 
 
 Bloco = tuple[Produto, list[tuple[str, float, str]], float | None, list[str]]
+Fotografia = dict[str, dict[str, float]]  # produto -> loja -> menor preço (o que foi enviado da última vez)
+
+
+def fotografia(blocos: list[Bloco]) -> Fotografia:
+    return {p.nome: {loja: round(preco, 2) for loja, preco, _url in menores} for p, menores, _h, _pr in blocos}
+
+
+def _variacao(preco: float, antes: float | None) -> str:
+    if antes is None:
+        return " 🆕"
+    dif = round(preco - antes, 2)
+    if dif <= -0.01:
+        return f" ⬇️ −{fmt_brl(-dif)}"
+    if dif >= 0.01:
+        return f" ⬆️ +{fmt_brl(dif)}"
+    return ""
 
 
 def resumo(blocos: list[Bloco], titulo: str = "📊 <b>Resumo diário</b>",
-           vazio: str = "Nenhuma oferta nas últimas 24h.") -> str:
-    """blocos: (produto, [(loja, preço, url) do mais barato ao mais caro], menor histórico, problemas)."""
+           vazio: str = "Nenhuma oferta nas últimas 24h.", anterior: Fotografia | None = None) -> str:
+    """blocos: (produto, [(loja, preço, url) do mais barato ao mais caro], menor histórico, problemas).
+    `anterior`: preços do envio anterior; cada loja ganha ⬇️/⬆️/🆕 em relação a ele."""
     linhas = [f"{titulo} · {datetime.now():%d/%m %H:%M}"]
     for produto, menores, historico, problemas in blocos:
+        antes = (anterior or {}).get(produto.nome)  # produto novo (ou sem envio anterior): sem marcações
+
+        def var(loja: str, preco: float) -> str:
+            return _variacao(preco, antes.get(loja)) if antes is not None else ""
+
         linhas += ["", f"🛒 <b>{esc(produto.nome)}</b>",
                    f"<i>{produto.descricao_preco} · alvo {fmt_brl(produto.preco_alvo)}</i>"]
         if menores:
             loja, preco, url = menores[0]
-            linhas.append(f"🥇 {link(url, loja)}: <b>{fmt_brl(preco)}</b> · {_status_alvo(preco, produto)}")
-            linhas += [f"▫️ {link(url, loja)}: {fmt_brl(preco)}" for loja, preco, url in menores[1:]]
+            linhas.append(f"🥇 {link(url, loja)}: <b>{fmt_brl(preco)}</b>{var(loja, preco)} · {_status_alvo(preco, produto)}")
+            linhas += [f"▫️ {link(url, loja)}: {fmt_brl(preco)}{var(loja, preco)}" for loja, preco, url in menores[1:]]
         else:
             linhas.append(vazio)
         if historico:
