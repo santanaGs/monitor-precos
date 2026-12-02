@@ -336,6 +336,9 @@ def test_frequencia(db, cfg_path):
     assert load_config(cfg_path).intervalo_precos == 0
 
     assert "mínimo" in _r("/frequencia 10m", db, cfg_path)
+    _r("/frequencia 45", db, cfg_path)  # sem unidade = minutos
+    assert load_config(cfg_path).intervalo_precos == 45
+    _r("/frequencia alertas", db, cfg_path)
     assert "⚠️" in _r("/frequencia toda hora", db, cfg_path)
     assert load_config(cfg_path).intervalo_precos == 0
 
@@ -406,4 +409,20 @@ def test_enviar_precos_so_com_mudanca(tmp_path, gta):
     assert len(enviados) == 2 and "⬇️ −R$ 10,00" in enviados[-1]
     enviar_precos(s, replace(cfg, so_com_mudanca=False), [(gta, [("Amazon", 270.0, "u")], None, [])], enviar, False)
     assert len(enviados) == 3  # "sempre": manda mesmo igual
+
+    # uma loja que falhou nesta verificação não conta como mudança, e não volta como 🆕
+    duas = [(gta, [("Amazon", 270.0, "u"), ("Kabum", 300.0, "k")], None, [])]
+    enviar_precos(s, cfg, duas, enviar, False)
+    assert len(enviados) == 4  # Kabum é nova: muda
+    enviar_precos(s, cfg, [(gta, [("Amazon", 270.0, "u")], None, ["kabum: TimeoutError"])], enviar, False)
+    assert len(enviados) == 4  # Kabum não respondeu: nada mudou
+    enviar_precos(s, cfg, duas, enviar, False)
+    assert len(enviados) == 4  # Kabum voltou com o mesmo preço: nada mudou
+    enviar_precos(s, cfg, [(gta, [("Amazon", 270.0, "u")], None, [])], enviar, False)
+    assert len(enviados) == 5  # Kabum respondeu sem o produto: isso é mudança
+    enviar_precos(s, cfg, duas, enviar, False)
+    assert len(enviados) == 6 and "🆕" in enviados[-1]  # e quando ele volta, é novo de verdade
+    vazia = [(gta, [("Amazon", 270.0, "u")], None, ["kabum: busca sem nenhum resultado (layout mudou?)"])]
+    enviar_precos(s, cfg, vazia, enviar, False)
+    assert len(enviados) == 7  # busca vazia não é erro: a Kabum saiu, isso é mudança
     s.close()

@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS precos (
     url TEXT NOT NULL,
     vendedor TEXT,
     coletado_em TEXT NOT NULL
-    -- produto e preco_parcelado são adicionados por Storage._migrar
+    -- produto, preco_parcelado, preco_sem_cupom e cupom são adicionados por Storage._migrar
 );
 CREATE TABLE IF NOT EXISTS alertas_enviados (
     id INTEGER PRIMARY KEY,
@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
 
 # Bancos criados quando o monitor só acompanhava o Switch OLED (preço parcelado)
 PRODUTO_LEGADO = "Nintendo Switch OLED"
+# `preco` é o que se paga (já com cupom). Histórico, gráfico e "novo mínimo" usam o preço da loja, sem cupom:
+# assim um cupom cadastrado não parece uma queda de preço.
+PRECO_LOJA = "COALESCE(preco_sem_cupom, preco)"
 
 
 class Storage:
@@ -43,26 +46,54 @@ class Storage:
 
     def _migrar(self) -> None:
         colunas = {r[1] for r in self.conn.execute("PRAGMA table_info(precos)")}
-        if "produto" in colunas:
+        if {"produto", "preco_sem_cupom", "cupom"} <= colunas:
             return
-        # versão antiga (só Switch OLED, preço parcelado): o histórico existente é desse produto
-        self.conn.execute("ALTER TABLE precos ADD COLUMN produto TEXT")
-        self.conn.execute("ALTER TABLE precos ADD COLUMN preco_parcelado REAL")
-        self.conn.execute("UPDATE precos SET produto=?, preco_parcelado=preco", (PRODUTO_LEGADO,))
-        self.conn.commit()
+        # tudo numa transação só (ALTER + UPDATE): se o processo morrer no meio, nada fica pela metade.
+        # IMMEDIATE trava o banco: se o bot e o monitor abrirem juntos, o segundo espera e vê o banco já migrado.
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._migrar_colunas({r[1] for r in self.conn.execute("PRAGMA table_info(precos)")})
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def _migrar_colunas(self, colunas: set[str]) -> None:
+        if "produto" not in colunas:
+            # versão antiga (só Switch OLED, preço parcelado): o histórico existente é desse produto
+            self.conn.execute("ALTER TABLE precos ADD COLUMN produto TEXT")
+            self.conn.execute("ALTER TABLE precos ADD COLUMN preco_parcelado REAL")
+            self.conn.execute("UPDATE precos SET produto=?, preco_parcelado=preco", (PRODUTO_LEGADO,))
+        if "cupom" not in colunas:
+            self.conn.execute("ALTER TABLE precos ADD COLUMN cupom TEXT")
+        if "preco_sem_cupom" not in colunas:
+            self.conn.execute("ALTER TABLE precos ADD COLUMN preco_sem_cupom REAL")
+            # a versão anterior (de 02/12/2026) já gravava `preco` com cupom, sem guardar o preço da loja.
+            # Linha cujo preço não bate com o PIX nem com o parcelado = teve cupom. O banco não sabe se o produto
+            # era à vista ou parcelado: abaixo do PIX, supõe à vista (PIX); entre os dois, só pode ser parcelado.
+            # (Só erra num parcelado cujo cupom levou o preço abaixo do PIX; a versão afetada durou menos de 1h.)
+            self.conn.execute(
+                """UPDATE precos SET cupom = 'cupom', preco_sem_cupom = CASE
+                       WHEN preco_pix > preco + 0.01 THEN preco_pix ELSE preco_parcelado END
+                   WHERE coletado_em >= '2026-12-02'
+                     AND ABS(preco - COALESCE(preco_pix, -1)) > 0.01
+                     AND ABS(preco - COALESCE(preco_parcelado, -1)) > 0.01
+                     AND (preco_pix > preco + 0.01 OR preco_parcelado > preco + 0.01)"""
+            )
 
     def close(self) -> None:
         self.conn.close()
 
     def menor_preco_historico(self, produto: str) -> float | None:
-        return self.conn.execute("SELECT MIN(preco) FROM precos WHERE produto=?", (produto,)).fetchone()[0]
+        """Menor preço da loja (sem cupom) já visto."""
+        return self.conn.execute(f"SELECT MIN({PRECO_LOJA}) FROM precos WHERE produto=?", (produto,)).fetchone()[0]
 
     def salvar(self, offers: list[Offer]) -> None:
         self.conn.executemany(
             "INSERT INTO precos (produto, loja, titulo, preco, preco_pix, preco_parcelado, parcelas, url,"
-            " vendedor, coletado_em) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " vendedor, coletado_em, preco_sem_cupom, cupom) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             [(o.produto, o.loja, o.titulo, o.preco, o.preco_pix, o.preco_parcelado, o.parcelas, o.url,
-              o.vendedor, o.coletado_em.isoformat()) for o in offers],
+              o.vendedor, o.coletado_em.isoformat(), o.preco_sem_cupom, o.cupom_usado) for o in offers],
         )
         self.conn.commit()
 
@@ -81,26 +112,26 @@ class Storage:
         )
         self.conn.commit()
 
-    def menor_por_loja(self, produto: str, desde: datetime) -> list[tuple[str, float, str]]:
-        """Menor preço de cada loja para o produto, coletado desde `desde`: (loja, preco, url)."""
+    def menor_por_loja(self, produto: str, desde: datetime) -> list[tuple[str, float, str, str | None]]:
+        """Menor preço (o que se paga, com cupom) de cada loja, coletado desde `desde`: (loja, preco, url, cupom)."""
         d = desde.isoformat()
         return self.conn.execute(
             """
-            SELECT p.loja, p.preco, p.url FROM precos p
-            JOIN (SELECT loja, MIN(preco) AS mp FROM precos
-                  WHERE produto=? AND coletado_em>=? GROUP BY loja) m
-              ON p.loja=m.loja AND p.preco=m.mp
-            WHERE p.produto=? AND p.coletado_em>=?
-            GROUP BY p.loja ORDER BY p.preco
+            SELECT loja, preco, url, cupom FROM (
+                -- uma linha por loja: a mais barata (empate: a mais recente), com a URL e o cupom dela
+                SELECT loja, preco, url, cupom,
+                       ROW_NUMBER() OVER (PARTITION BY loja ORDER BY preco, coletado_em DESC) AS n
+                FROM precos WHERE produto=? AND coletado_em>=?
+            ) WHERE n=1 ORDER BY preco
             """,
-            (produto, d, produto, d),
+            (produto, d),
         ).fetchall()
 
     def serie_precos(self, produto: str, desde: datetime) -> dict[str, list[tuple[datetime, float]]]:
         """Para o gráfico: {loja: [(momento, menor preço naquela coleta), ...]} em ordem de tempo."""
         linhas = self.conn.execute(
             # uma coleta de uma loja leva segundos: agrupar por minuto junta os anúncios da mesma coleta
-            "SELECT loja, MIN(coletado_em), MIN(preco) FROM precos WHERE produto=? AND coletado_em>=?"
+            f"SELECT loja, MIN(coletado_em), MIN({PRECO_LOJA}) FROM precos WHERE produto=? AND coletado_em>=?"
             " GROUP BY loja, substr(coletado_em, 1, 16) ORDER BY 2",
             (produto, desde.isoformat()),
         ).fetchall()
@@ -109,7 +140,7 @@ class Storage:
             serie.setdefault(loja, []).append((datetime.fromisoformat(momento), preco))
         return serie
 
-    def ultimos_por_loja(self, produto: str) -> list[tuple[str, float, str]]:
+    def ultimos_por_loja(self, produto: str) -> list[tuple[str, float, str, str | None]]:
         """Menor preço de cada loja na coleta mais recente do produto."""
         ultima = self.conn.execute("SELECT MAX(coletado_em) FROM precos WHERE produto=?", (produto,)).fetchone()[0]
         if not ultima:

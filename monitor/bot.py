@@ -50,7 +50,7 @@ COMANDOS = {
     "retomar": "Volta a enviar os alertas",
     "status": "O monitor está rodando? Como estão as lojas?",
     "proximo": "Quando é a próxima verificação e o próximo resumo",
-    "frequencia": "De quanto em quanto tempo receber os preços. Ex.: /frequencia 2h",
+    "frequencia": "De quanto em quanto tempo receber os preços. Ex.: /frequencia 2h (número sozinho = minutos)",
     "cupom": "Cupons de desconto. Ex.: /cupom kabum 10% PROMO10",
     "cancelar": "Cancela o /add em andamento",
     "ajuda": "Lista os comandos",
@@ -63,13 +63,13 @@ _conversa: ConversaAdd | None = None
 # ---------------------------------------------------------------- comandos
 
 
-def parse_duracao(texto: str, comando: str = "pausar") -> timedelta:
-    """'12h', '2d', '30m', '12' (horas) -> timedelta"""
+def parse_duracao(texto: str, comando: str = "pausar", unidade_padrao: str = "h") -> timedelta:
+    """'12h', '2d', '30m', '12' (na `unidade_padrao`) -> timedelta"""
     m = re.fullmatch(r"(\d+)\s*([hdm]?)", texto.strip().lower())
     if not m or int(m.group(1)) == 0:
         raise ErroComando(f"Use, por exemplo, <code>/{comando} 12h</code>, <code>/{comando} 2d</code> "
                           f"ou <code>/{comando} 30m</code>.")
-    n, unidade = int(m.group(1)), m.group(2) or "h"
+    n, unidade = int(m.group(1)), m.group(2) or unidade_padrao
     return {"h": timedelta(hours=n), "d": timedelta(days=n), "m": timedelta(minutes=n)}[unidade]
 
 
@@ -265,6 +265,8 @@ def cmd_proximo(_args: str, db: Storage, path: Path) -> str:
                 if ultimo else proxima)
         linhas.append(f"💲 Próximo envio dos menores preços: <b>{_quando(primeira_verificacao_apos(proxima, alvo))}</b>"
                       f" ({_descrever_intervalo(cfg.intervalo_precos)}, /frequencia para mudar)")
+        if cfg.so_com_mudanca:
+            linhas.append("<i>Só sai se algum preço tiver mudado; senão, o monitor tenta de novo na verificação seguinte.</i>")
     linhas.append("")
     if cfg.resumo_diario:
         ja_saiu = db.get_meta("ultimo_resumo") == datetime.now().date().isoformat()
@@ -312,9 +314,11 @@ def cmd_frequencia(args: str, _db: Storage, path: Path) -> str | Resposta:
     if arg in SO_ALERTAS:
         minutos = 0
     else:
-        minutos = int(parse_duracao(args, "frequencia").total_seconds() // 60)
+        # número sem unidade = minutos, como o intervalo_precos do config.toml ("/frequencia 30")
+        minutos = int(parse_duracao(args, "frequencia", unidade_padrao="m").total_seconds() // 60)
         if minutos < INTERVALO_MONITOR.total_seconds() // 60:
-            raise ErroComando("O monitor verifica a cada 30 min, então o mínimo é <code>/frequencia 30m</code>.")
+            raise ErroComando("O monitor verifica a cada 30 min, então o mínimo é <code>/frequencia 30m</code>.\n"
+                              "<i>Número sem unidade é lido como minutos: para horas, use <code>/frequencia 2h</code>.</i>")
     mudar_opcao(path, "intervalo_precos", minutos)
     if minutos == 0:
         return "🔕 Pronto: agora só chegam os <b>alertas</b> (preço no alvo ou novo mínimo) e o resumo diário."
@@ -354,17 +358,28 @@ def _chave_loja(texto: str) -> str:
 def _parse_data(texto: str, hoje: date | None = None) -> date:
     """'15/12' (próxima ocorrência) ou '15/12/2026'."""
     hoje = hoje or date.today()
-    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", texto)
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?", texto)
     try:
         if not m:
             raise ValueError
         dia, mes, ano = int(m.group(1)), int(m.group(2)), m.group(3)
         if ano:
-            return date(int(ano) + (2000 if len(ano) == 2 else 0), mes, dia)
-        data = date(hoje.year, mes, dia)
-        return data if data >= hoje else date(hoje.year + 1, mes, dia)
+            data = date(int(ano) + (2000 if len(ano) == 2 else 0), mes, dia)
+        else:  # dia/mês: a próxima ocorrência (29/02 pula para o próximo ano bissexto)
+            for ano_ in range(hoje.year, hoje.year + 8):
+                try:
+                    data = date(ano_, mes, dia)
+                except ValueError:
+                    continue
+                if data >= hoje:
+                    break
+            else:
+                raise ValueError
     except ValueError:
         raise ErroComando(f"“{esc(texto)}” não é uma data. Use dia/mês, ex.: <code>até 15/12</code>") from None
+    if data < hoje:
+        raise ErroComando(f"A validade {data:%d/%m/%Y} já passou.")
+    return data
 
 
 def _listar_cupons(path: Path) -> str:
@@ -382,7 +397,8 @@ def _listar_cupons(path: Path) -> str:
 
 
 def cmd_cupom(args: str, _db: Storage, path: Path) -> str:
-    partes = args.split()
+    # "R$ 50" com espaço vira um token só ("R$50")
+    partes = re.sub(r"(?i)\bR\$\s+(?=\d)", "R$", args).split()
     if not partes:
         return _listar_cupons(path)
     if normalize(partes[0]) in ("remover", "apagar", "excluir"):

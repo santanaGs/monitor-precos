@@ -15,8 +15,12 @@ LOJA = "Kabum"
 
 def _selo_cupom(item: dict) -> str | None:
     """Selo de campanha com cupom (ex.: "CUPOM ESQUENTA"). A busca não mostra o valor do desconto."""
-    titulo = ((item.get("stamps") or {}).get("title") or "").strip()
-    return titulo if "cupom" in titulo.lower() else None
+    selos = item.get("stamps")
+    for selo in selos if isinstance(selos, list) else [selos]:  # formato não garantido: nunca quebrar a busca
+        titulo = selo.get("title") if isinstance(selo, dict) else None
+        if isinstance(titulo, str) and "cupom" in titulo.lower():
+            return titulo.strip()
+    return None
 
 
 def buscar(termo: str, paginas: int = 2) -> list[Offer]:

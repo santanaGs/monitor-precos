@@ -22,12 +22,13 @@ from .filters import preco_valido
 from .models import Offer
 from . import cupons as cupons_mod, mensagens
 from .notifier import send_telegram
-from .scrapers import get_scraper
+from .scrapers import get_scraper, nome_loja
 from .scrapers.base import LojaDesativada
 from .storage import Storage
 
 log = logging.getLogger("monitor")
 MAX_ALERTAS_POR_PRODUTO = 5
+SEM_RESULTADO = "busca sem nenhum resultado"
 # as execuções agendadas não caem exatamente a cada 30 min; sem folga, "a cada 30 min" viraria a cada 1h
 FOLGA_INTERVALO = timedelta(minutes=5)
 
@@ -98,30 +99,35 @@ def coletar(
         ]
         log.info("%s | %s: %d resultados, %d válidos", produto.nome, loja, len(brutas), len(validas))
         if not brutas:
-            problemas.append(f"{loja}: busca sem nenhum resultado (layout mudou?)")
+            problemas.append(f"{loja}: {SEM_RESULTADO} (layout mudou?)")
         ofertas.extend(validas)
     return ofertas, problemas
+
+
+def preco_loja(o: Offer) -> float:
+    """Preço da loja, sem cupom."""
+    return o.preco_sem_cupom or o.preco
 
 
 def decidir_alertas(
     ofertas: list[Offer], produto: Produto, menor_anterior: float | None
 ) -> list[tuple[Offer, mensagens.Motivo]]:
     alertas: list[tuple[Offer, mensagens.Motivo]] = []
-    ordenadas = sorted(ofertas, key=lambda o: o.preco)
-    for o in ordenadas:
-        if o.preco <= produto.preco_alvo:
+    for o in sorted(ofertas, key=lambda o: o.preco):
+        if o.preco <= produto.preco_alvo:  # alvo: vale o que se paga, já com cupom
             alertas.append((o, "alvo"))
-    # novo mínimo histórico: só a melhor oferta, e só se caiu o suficiente
-    if ordenadas and menor_anterior is not None:
-        melhor = ordenadas[0]
+    # novo mínimo histórico: só a melhor oferta, e só se caiu o suficiente. Compara o preço da loja (sem cupom)
+    # com o histórico, que também é sem cupom; senão cadastrar um cupom pareceria uma queda de preço.
+    if ofertas and menor_anterior is not None:
+        melhor = min(ofertas, key=preco_loja)
         limite = menor_anterior * (1 - produto.queda_minima_pct / 100)
-        if melhor.preco <= limite and all(a[0] is not melhor for a in alertas):
+        if preco_loja(melhor) <= limite and all(a[0] is not melhor for a in alertas):
             alertas.insert(0, (melhor, "minimo"))
     return alertas[:MAX_ALERTAS_POR_PRODUTO]
 
 
-def menores_por_loja(ofertas: list[Offer]) -> list[tuple[str, float, str]]:
-    """Oferta mais barata de cada loja, da mais barata para a mais cara: (loja, preço, url)."""
+def menores_por_loja(ofertas: list[Offer]) -> list[tuple[str, float, str, str | None]]:
+    """Oferta mais barata de cada loja, da mais barata para a mais cara: (loja, preço, url, cupom usado)."""
     melhores: dict[str, Offer] = {}
     for o in ofertas:
         if o.loja not in melhores or o.preco < melhores[o.loja].preco:
@@ -143,7 +149,18 @@ def enviar_precos(db: Storage, cfg: Config, blocos: list[mensagens.Bloco], envia
     agora = mensagens.fotografia(blocos)
     salvo = db.get_meta("ultimo_envio_precos_dados")
     anterior: mensagens.Fotografia | None = json.loads(salvo) if salvo else None
-    if cfg.so_com_mudanca and anterior is not None and all(anterior.get(n) == v for n, v in agora.items()):
+    if anterior:
+        # loja que deu erro nesta verificação não conta como mudança e fica guardada com o último preço; senão,
+        # quando voltasse, viria como 🆕 e geraria envio à toa. Já uma loja que respondeu sem o produto (busca
+        # vazia ou nada passou no filtro) conta como mudança: o preço que você viu pode ter acabado.
+        falhas = {p.nome: {nome_loja(pr.split(":")[0]) for pr in problemas if SEM_RESULTADO not in pr}
+                  for p, _m, _h, problemas in blocos}
+        agora = {
+            produto: {**{l: v for l, v in anterior.get(produto, {}).items() if l in falhas[produto]}, **lojas}
+            for produto, lojas in agora.items()
+        }
+    mudou = anterior is None or any(anterior.get(produto) != lojas for produto, lojas in agora.items())
+    if cfg.so_com_mudanca and not mudou:
         # sem registrar o horário: na próxima verificação confere de novo, e manda assim que algo mudar
         log.info("Preços iguais aos do último envio: nada enviado (so_com_mudanca)")
         return

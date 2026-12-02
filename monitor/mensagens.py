@@ -27,7 +27,7 @@ def _linhas_preco(o: Offer, produto: Produto) -> list[str]:
     pix = f"{fmt_brl(o.preco_pix)} no PIX" if o.preco_pix else None
     if produto.tipo_preco == "parcelado":
         linhas = [f"💳 <b>{parcelado}</b>"]
-        if pix and o.preco_pix < o.preco - 0.01:
+        if pix and o.preco_pix < (o.preco_sem_cupom or o.preco) - 0.01:
             linhas.append(f"💰 ou {pix}")
     else:
         linhas = [f"💰 <b>{pix}</b>"]
@@ -36,8 +36,7 @@ def _linhas_preco(o: Offer, produto: Produto) -> list[str]:
     if o.cupom_usado:
         # o preço da loja vira referência ("sem cupom"); em destaque fica o que você paga com o cupom
         linhas = [f"🎟️ <b>{fmt_brl(o.preco)} com {esc(o.cupom_usado)}</b>"] + [
-            l.replace("<b>", "").replace("</b>", "") + (" (sem cupom)" if i == 0 else "")
-            for i, l in enumerate(linhas)
+            l.replace("<b>", "").replace("</b>", "") + " (sem cupom)" for l in linhas
         ]
     elif o.cupom:
         linhas.append(f"🎟️ Anúncio com <i>{esc(o.cupom)}</i> (valor não informado; confira na loja)")
@@ -62,8 +61,10 @@ def alerta(o: Offer, produto: Produto, motivo: Motivo, menor_anterior: float | N
     linhas = [cabecalho, f"🛒 <b>{esc(produto.nome)}</b>", ""]
     linhas += _linhas_preco(o, produto)
     linhas.append(_linha_alvo(o.preco, produto))
-    if menor_anterior:
-        linhas.append(f"📊 Menor anterior {fmt_brl(menor_anterior)} ({_pct(o.preco, menor_anterior)})")
+    if menor_anterior:  # o histórico é do preço da loja, sem cupom: compara igual com igual
+        base = " da loja, sem cupom" if o.cupom_usado else ""
+        linhas.append(f"📊 Menor anterior{base} {fmt_brl(menor_anterior)} "
+                      f"({_pct(o.preco_sem_cupom or o.preco, menor_anterior)})")
     loja = f"🏪 {esc(o.loja)}"
     if o.vendedor:
         loja += f" · vendido por {esc(o.vendedor.title())}"
@@ -129,7 +130,8 @@ def resumo(blocos: list[Bloco], titulo: str = "📊 <b>Resumo diário</b>",
         else:
             linhas.append(vazio)
         if historico:
-            linhas.append(f"📉 Menor já visto: {fmt_brl(historico)}")
+            base = " (preço da loja, sem cupom)" if any(len(m) > 3 and m[3] for m in menores) else ""
+            linhas.append(f"📉 Menor já visto{base}: {fmt_brl(historico)}")
         for p in problemas:
             linhas.append(f"⚠️ {esc(p)}")
     return "\n".join(linhas)

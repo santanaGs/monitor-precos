@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -107,3 +107,152 @@ def test_comando_cupom_erros(db, cfg_path, comando):  # noqa: F811
     antes = cfg_path.read_text(encoding="utf-8")
     assert "⚠️" in _r(comando, db, cfg_path)
     assert cfg_path.read_text(encoding="utf-8") == antes
+
+
+# ------------------------------------------------------------ correções da revisão
+
+
+def test_cupom_nao_gera_falso_novo_minimo(tmp_path, gta):
+    from dataclasses import replace
+    from monitor.main import decidir_alertas
+    from monitor.storage import Storage
+
+    s = Storage(tmp_path / "p.db")
+    loja = replace(oferta(preco=1000.0), produto=gta.nome)
+    s.salvar([loja])
+    com_cupom = replace(cupons.aplicar(loja, [Cupom(loja="kabum", codigo="X", pct=5)]), produto=gta.nome)
+    assert com_cupom.preco == 950.0
+    alto = replace(gta, preco_alvo=100.0)
+    assert decidir_alertas([com_cupom], alto, s.menor_preco_historico(gta.nome)) == []  # loja não baixou
+    s.salvar([com_cupom])
+    assert s.menor_preco_historico(gta.nome) == 1000.0  # histórico = preço da loja
+    serie = s.serie_precos(gta.nome, datetime.now() - timedelta(days=1))
+    assert [p for _, p in serie["Kabum"]] == [1000.0]  # gráfico sem queda falsa
+    (linha,) = s.ultimos_por_loja(gta.nome)
+    assert linha[1] == 950.0 and "X" in linha[3]  # /precos mostra o que se paga, com o cupom
+    s.close()
+
+
+def test_migra_banco_sem_colunas_de_cupom(tmp_path):
+    import sqlite3
+    from monitor.storage import Storage
+
+    path = tmp_path / "velho.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE precos (id INTEGER PRIMARY KEY, loja TEXT NOT NULL, titulo TEXT NOT NULL,"
+                " preco REAL NOT NULL, parcelas INTEGER, preco_pix REAL, url TEXT NOT NULL, vendedor TEXT,"
+                " coletado_em TEXT NOT NULL, produto TEXT, preco_parcelado REAL)")
+    con.execute("INSERT INTO precos (loja, titulo, preco, url, coletado_em, produto) VALUES"
+                " ('Kabum','t',500,'u','2026-12-01T10:00:00','P')")
+    con.commit()
+    con.close()
+    s = Storage(path)
+    assert s.menor_preco_historico("P") == 500.0
+    s.salvar([oferta(preco=400.0, produto="P")])
+    s.close()
+
+
+def test_parcelado_mostra_pix_mesmo_com_cupom(switch):
+    o = Offer(loja="Kabum", titulo="Console", url="https://k/1", preco_pix=950.0, preco_parcelado=1000.0,
+              parcelas=10, preco=1000.0)
+    o = cupons.aplicar(o, [Cupom(loja="kabum", codigo="C10", pct=10)])
+    msg = mensagens.alerta(o, switch, "alvo", None)
+    html_ok(msg)
+    assert "R$ 950,00 no PIX" in msg and "R$ 900,00 com cupom C10" in msg
+
+
+@pytest.mark.parametrize("stamps", [None, "CUPOM", [], [{"title": "CUPOM X"}], {"title": None}, {"x": 1}, 5])
+def test_kabum_selo_em_qualquer_formato(stamps):
+    from monitor.scrapers.kabum import _selo_cupom
+    r = _selo_cupom({"stamps": stamps})
+    assert r == ("CUPOM X" if stamps == [{"title": "CUPOM X"}] else None)
+
+
+def test_cupom_valor_com_espaco_e_validade_passada(db, cfg_path):  # noqa: F811
+    html_ok(_r("/cupom amazon R$ 50 econ50", db, cfg_path))
+    (c,) = load_config(cfg_path).cupons
+    assert (c.codigo, c.valor) == ("ECON50", 50.0)
+    assert "já passou" in _r("/cupom kabum 10% X até 15/12/2024", db, cfg_path)
+    assert "não é uma data" in _r("/cupom kabum 10% X até 15/12/202", db, cfg_path)
+
+
+def test_migracao_recupera_preco_da_loja_e_aceita_migracao_parcial(tmp_path):
+    import sqlite3
+    from monitor.storage import Storage
+
+    path = tmp_path / "v.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE precos (id INTEGER PRIMARY KEY, loja TEXT NOT NULL, titulo TEXT NOT NULL,"
+                " preco REAL NOT NULL, parcelas INTEGER, preco_pix REAL, url TEXT NOT NULL, vendedor TEXT,"
+                " coletado_em TEXT NOT NULL, produto TEXT, preco_parcelado REAL)")
+    linhas = [  # (preco gravado, pix, parcelado, quando)
+        (850.0, 1000.0, 1100.0, "2026-12-02T11:29:00"),  # à vista com cupom de 15%
+        (990.0, 950.0, 1100.0, "2026-12-02T11:29:00"),   # parcelado com cupom de 10%
+        (1000.0, 1000.0, 1100.0, "2026-12-02T11:29:00"),  # sem cupom
+        (800.0, 1000.0, None, "2026-11-30T10:00:00"),     # antes da versão com cupom: não mexe
+    ]
+    con.executemany("INSERT INTO precos (loja, titulo, preco, preco_pix, preco_parcelado, url, coletado_em, produto)"
+                    " VALUES ('Kabum','t',?,?,?,'u',?,'P')", linhas)
+    con.execute("ALTER TABLE precos ADD COLUMN cupom TEXT")  # como se a migração tivesse parado no meio
+    con.commit()
+    con.close()
+    s = Storage(path)
+    valores = [r[0] for r in s.conn.execute("SELECT preco_sem_cupom FROM precos ORDER BY id")]
+    # abaixo do PIX: era à vista (PIX); entre PIX e parcelado: só pode ser parcelado
+    assert valores == [1000.0, 1100.0, None, None]
+    assert [r[0] for r in s.conn.execute("SELECT cupom FROM precos ORDER BY id")] == ["cupom", "cupom", None, None]
+    s.close()
+    Storage(path).close()  # abrir de novo não quebra
+
+
+def test_rotulos_sem_cupom(gta):
+    o = cupons.aplicar(oferta(preco=1000.0), [Cupom(loja="kabum", codigo="C", pct=10)])
+    msg = mensagens.alerta(o, gta, "minimo", 1100.0)
+    html_ok(msg)
+    assert "Menor anterior da loja, sem cupom R$ 1.100,00" in msg
+    resumo = mensagens.resumo([(gta, [("Kabum", 900.0, "u", "cupom C (10%)")], 1000.0, [])])
+    assert "Menor já visto (preço da loja, sem cupom)" in resumo
+    assert "sem cupom" not in mensagens.resumo([(gta, [("Kabum", 900.0, "u", None)], 1000.0, [])])
+
+
+def test_migracao_em_dois_processos_ao_mesmo_tempo(tmp_path):
+    """Bot e monitor abrindo um banco antigo juntos: nenhum dos dois quebra com 'duplicate column'."""
+    import sqlite3
+    import threading
+    from monitor.storage import Storage
+
+    path = tmp_path / "v.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE precos (id INTEGER PRIMARY KEY, loja TEXT NOT NULL, titulo TEXT NOT NULL,"
+                " preco REAL NOT NULL, parcelas INTEGER, preco_pix REAL, url TEXT NOT NULL, vendedor TEXT,"
+                " coletado_em TEXT NOT NULL, produto TEXT, preco_parcelado REAL)")
+    con.commit()
+    con.close()
+    erros = []
+
+    def abrir():
+        try:
+            Storage(path).close()
+        except Exception as e:  # pragma: no cover - só em caso de falha
+            erros.append(e)
+
+    threads = [threading.Thread(target=abrir) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert erros == []
+
+
+def test_menor_por_loja_usa_url_e_cupom_da_mesma_linha(tmp_path):
+    from dataclasses import replace
+    from monitor.storage import Storage
+
+    s = Storage(tmp_path / "p.db")
+    sem = replace(oferta(preco=900.0, produto="P"), url="https://k/sem")
+    com = replace(cupons.aplicar(oferta(preco=1000.0, produto="P"), [Cupom(loja="kabum", codigo="C", valor=100)]),
+                  url="https://k/com")
+    s.salvar([sem, com])
+    (linha,) = s.menor_por_loja("P", datetime.now() - timedelta(days=1))
+    assert (linha[2], linha[3]) in (("https://k/sem", None), ("https://k/com", "cupom C (R$ 100,00)"))
+    s.close()

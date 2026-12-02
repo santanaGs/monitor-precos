@@ -116,6 +116,7 @@ Para o produto, basta um pedaço do nome. O bot só obedece ao chat do `TELEGRAM
 - **Automáticos:** quando a Amazon mostra um cupom no anúncio ("Cupom de 15% de desconto", "Cupom de R$ 10,00 off"), o preço já é calculado com ele. Kabum e Americanas mostram só o selo (ex.: "CUPOM ESQUENTA", "cupom BLACK"), sem o valor: ele aparece na mensagem como aviso, sem mudar o preço.
 - **Seus cupons:** `/cupom kabum 10% PROMO10` faz os preços da Kabum serem calculados com 10% de desconto, e o código aparece na mensagem para você usar na compra.
 - Cupons não se acumulam: vale o que der mais desconto. O alvo é comparado com o preço **já com cupom**, e a mensagem mostra também o preço sem cupom.
+- O `/grafico` e o "menor já visto" usam o preço da loja, **sem cupom**: assim um cupom novo não parece uma queda de preço.
 - O monitor não consegue confirmar as regras de um cupom (primeira compra, categorias, limite de uso). Confira na loja antes de comprar.
 
 ## Mercado Livre (opcional)
