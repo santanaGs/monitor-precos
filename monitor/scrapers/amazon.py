@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from urllib.parse import quote_plus
 
 from selectolax.lexbor import LexborHTMLParser
@@ -29,6 +30,8 @@ def parse(html: str) -> list[Offer]:
         # o preço em destaque é o à vista; o parcelado vem em "em até 12x de R$ 152,24 sem juros"
         texto = r.text()
         parc = parse_parcelamento(texto) if "sem juros" in texto else None
+        pct = re.search(r"Cupom de (\d+(?:,\d+)?)\s*% de desconto", texto)
+        valor = re.search(r"Cupom de R\$\s*([\d.]+,\d{2}) off", texto)
         oferta = Offer(
             loja=LOJA,
             titulo=limpa(h2.text()),
@@ -36,6 +39,9 @@ def parse(html: str) -> list[Offer]:
             preco_pix=preco_pix,
             preco_parcelado=round(parc[0] * parc[1], 2) if parc else None,
             parcelas=parc[0] if parc else None,
+            cupom=limpa(pct.group(0) if pct else valor.group(0)) if (pct or valor) else None,
+            cupom_pct=float(pct.group(1).replace(",", ".")) if pct else None,
+            cupom_valor=parse_brl(valor.group(1)) if valor and not pct else None,
         )
         # o mesmo ASIN pode aparecer como patrocinado e orgânico
         if asin not in vistos or oferta.preco_pix < vistos[asin].preco_pix:

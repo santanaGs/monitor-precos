@@ -9,7 +9,7 @@ from pathlib import Path
 
 import tomlkit
 
-from .config import Config, Produto, load_config
+from .config import Config, Cupom, Produto, load_config
 from .filters import normalize
 from .notifier import esc
 
@@ -96,6 +96,45 @@ def remover_produto(path: Path, nome: str) -> Config:
         raise ErroComando("Esse é o único produto monitorado; precisa ficar pelo menos um.")
     del doc["produtos"][_bloco(doc, nome)[0]]
     return _salvar(path, doc)
+
+
+def _cupons(doc: tomlkit.TOMLDocument) -> list[dict]:
+    return [dict(c) for c in doc.get("cupons") or []]
+
+
+def _gravar_cupons(doc: tomlkit.TOMLDocument, cupons: list[dict]) -> None:
+    """Reescreve a lista inteira: assim ela sai sempre como blocos [[cupons]], ou some quando fica vazia."""
+    if "cupons" in doc:
+        del doc["cupons"]
+    if cupons:
+        lista = tomlkit.aot()
+        for c in cupons:
+            bloco = tomlkit.table()
+            bloco.update(c)
+            lista.append(bloco)
+        doc.append("cupons", lista)
+
+
+def adicionar_cupom(path: Path, cupom: Cupom) -> Config:
+    """Cadastra o cupom; se já existe um com o mesmo código na mesma loja, substitui."""
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    mesmo = lambda c: c["loja"] == cupom.loja and str(c["codigo"]).upper() == cupom.codigo.upper()
+    novo = {campo: getattr(cupom, campo) for campo in ("loja", "codigo", "pct", "valor", "minimo", "ate")
+            if getattr(cupom, campo) or campo in ("loja", "codigo")}
+    _gravar_cupons(doc, [c for c in _cupons(doc) if not mesmo(c)] + [novo])
+    return _salvar(path, doc)
+
+
+def remover_cupom(path: Path, codigo: str) -> list[str]:
+    """Remove os cupons com este código (de qualquer loja). Devolve as lojas de onde saiu."""
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    cupons = _cupons(doc)
+    lojas = [str(c["loja"]) for c in cupons if str(c["codigo"]).upper() == codigo.upper()]
+    if not lojas:
+        raise ErroComando(f"Nenhum cupom com o código “{esc(codigo)}”. Veja os cadastrados com /cupom.")
+    _gravar_cupons(doc, [c for c in cupons if str(c["codigo"]).upper() != codigo.upper()])
+    _salvar(path, doc)
+    return lojas
 
 
 def mudar_opcao(path: Path, chave: str, valor: int | bool) -> Config:

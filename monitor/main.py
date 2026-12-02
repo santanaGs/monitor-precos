@@ -20,7 +20,7 @@ from logging.handlers import RotatingFileHandler
 from .config import ROOT, Config, Produto, load_config
 from .filters import preco_valido
 from .models import Offer
-from . import mensagens
+from . import cupons as cupons_mod, mensagens
 from .notifier import send_telegram
 from .scrapers import get_scraper
 from .scrapers.base import LojaDesativada
@@ -71,7 +71,7 @@ def setup_logging(nome_arquivo: str = "monitor.log") -> None:
 
 
 def coletar(
-    produto: Produto, lojas: list[str], status: dict[str, dict] | None = None
+    produto: Produto, lojas: list[str], status: dict[str, dict] | None = None, cupons: list | None = None
 ) -> tuple[list[Offer], list[str]]:
     """Busca o produto nas lojas. `status` acumula, por loja, o que aconteceu (para o /status do bot)."""
     ofertas: list[Offer] = []
@@ -92,7 +92,7 @@ def coletar(
             continue
         st["anuncios"] += len(brutas)
         validas = [
-            replace(o, produto=produto.nome, preco=preco)
+            cupons_mod.aplicar(replace(o, produto=produto.nome, preco=preco), cupons or [])
             for o in brutas
             if (preco := preco_valido(o, produto)) is not None
         ]
@@ -126,7 +126,7 @@ def menores_por_loja(ofertas: list[Offer]) -> list[tuple[str, float, str]]:
     for o in ofertas:
         if o.loja not in melhores or o.preco < melhores[o.loja].preco:
             melhores[o.loja] = o
-    return [(o.loja, o.preco, o.url) for o in sorted(melhores.values(), key=lambda o: o.preco)]
+    return [(o.loja, o.preco, o.url, o.cupom_usado) for o in sorted(melhores.values(), key=lambda o: o.preco)]
 
 
 def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> str:
@@ -174,7 +174,7 @@ def executar(cfg: Config, dry_run: bool) -> int:
     try:
         for produto in cfg.produtos:
             menor_anterior = db.menor_preco_historico(produto.nome)
-            ofertas, problemas[produto.nome] = coletar(produto, cfg.lojas, status_lojas)
+            ofertas, problemas[produto.nome] = coletar(produto, cfg.lojas, status_lojas, cfg.cupons)
             total += len(ofertas)
             blocos.append((produto, menores_por_loja(ofertas), menor_anterior, problemas[produto.nome]))
             if not ofertas:

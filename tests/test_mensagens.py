@@ -80,7 +80,7 @@ def test_menores_por_loja():
         return Offer(loja, "x", url, preco, None, None, None, datetime.now(), preco=preco)
 
     r = menores_por_loja([of("Kabum", 500, "k1"), of("Amazon", 450, "a1"), of("Kabum", 400, "k2")])
-    assert r == [("Kabum", 400, "k2"), ("Amazon", 450, "a1")]
+    assert r == [("Kabum", 400, "k2", None), ("Amazon", 450, "a1", None)]
 
 
 def test_resumo_marca_variacoes(switch, gta):

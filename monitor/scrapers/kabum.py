@@ -13,6 +13,12 @@ log = logging.getLogger(__name__)
 LOJA = "Kabum"
 
 
+def _selo_cupom(item: dict) -> str | None:
+    """Selo de campanha com cupom (ex.: "CUPOM ESQUENTA"). A busca não mostra o valor do desconto."""
+    titulo = ((item.get("stamps") or {}).get("title") or "").strip()
+    return titulo if "cupom" in titulo.lower() else None
+
+
 def buscar(termo: str, paginas: int = 2) -> list[Offer]:
     # o termo pode vir do /add: codificar para "?", "#" ou "/" não virarem parte da URL
     slug = quote(re.sub(r"\s+", "-", termo.strip().lower()), safe="-")
@@ -48,6 +54,7 @@ def buscar(termo: str, paginas: int = 2) -> list[Offer]:
                     preco_parcelado=parcelado,
                     parcelas=n,
                     vendedor=it.get("sellerName"),
+                    cupom=_selo_cupom(it),
                 ))
             if not (catalogo.get("pagination") or {}).get("next"):
                 break

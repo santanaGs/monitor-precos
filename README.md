@@ -98,6 +98,7 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 | `/status` | quando foi a última verificação e como está cada loja (avisa se o monitor parou) |
 | `/proximo` | horário da próxima verificação e do próximo resumo diário (também `/quando`) |
 | `/frequencia 2h` | de quanto em quanto tempo receber os menores preços (`30m`, `2h`, `6h`, `1d`, ou `alertas` para só os alertas). `/frequencia mudou` manda só quando algum preço mudou; `/frequencia sempre`, mesmo sem mudança. Cada loja vem com ⬇️ caiu, ⬆️ subiu ou 🆕 nova. Sem valor: mostra botões |
+| `/cupom kabum 10% PROMO10` | cadastra um cupom (opcional: `até 15/12`, `min 500`). `/cupom` lista, `/cupom remover PROMO10` apaga. Veja *Cupons* abaixo |
 | `/grafico gta 7` | gráfico do histórico de preços por loja, com o alvo marcado (dias opcional, padrão 30) |
 | `/add` | adiciona um produto novo, passo a passo (veja abaixo) |
 | `/alvo gta 280` | muda o preço alvo (sem valor: mostra os alvos atuais) |
@@ -110,6 +111,12 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 O filtro automático exige todas as palavras do nome, já com variações comuns (`6` ↔ `vi`, `ps5` ↔ `playstation 5`, `gta` ↔ `grand theft auto`). Ele exclui usados e recondicionados e aceita preços de 50% a 400% do alvo. Para ajustes finos, edite o bloco do produto no `config.toml`. `/cancelar` desiste no meio.
 
 Para o produto, basta um pedaço do nome. O bot só obedece ao chat do `TELEGRAM_CHAT_ID`. Quando ele muda o `config.toml`, os comentários são preservados e o arquivo anterior fica salvo em `config.toml.bak`. As mudanças valem a partir da próxima verificação. O log do bot fica em `logs\bot.log`.
+
+## Cupons
+- **Automáticos:** quando a Amazon mostra um cupom no anúncio ("Cupom de 15% de desconto", "Cupom de R$ 10,00 off"), o preço já é calculado com ele. Kabum e Americanas mostram só o selo (ex.: "CUPOM ESQUENTA", "cupom BLACK"), sem o valor: ele aparece na mensagem como aviso, sem mudar o preço.
+- **Seus cupons:** `/cupom kabum 10% PROMO10` faz os preços da Kabum serem calculados com 10% de desconto, e o código aparece na mensagem para você usar na compra.
+- Cupons não se acumulam: vale o que der mais desconto. O alvo é comparado com o preço **já com cupom**, e a mensagem mostra também o preço sem cupom.
+- O monitor não consegue confirmar as regras de um cupom (primeira compra, categorias, limite de uso). Confira na loja antes de comprar.
 
 ## Mercado Livre (opcional)
 Crie um app em https://developers.mercadolivre.com.br/devcenter e coloque `ML_CLIENT_ID` e `ML_CLIENT_SECRET` no `.env`.

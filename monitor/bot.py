@@ -14,19 +14,21 @@ import socket
 import subprocess
 import sys
 import time
-from datetime import datetime, time as hora_do_dia, timedelta
+from datetime import date, datetime, time as hora_do_dia, timedelta
 from pathlib import Path
 
 import httpx
 
 from . import mensagens
-from .config import ROOT, load_config
-from .config_edit import (ErroComando, encontrar_produto, mudar_alvo, mudar_opcao, parse_valor,
-                          remover_produto)
+from .config import ROOT, Cupom, load_config
+from .config_edit import (ErroComando, adicionar_cupom, encontrar_produto, mudar_alvo, mudar_opcao, parse_valor,
+                          remover_cupom, remover_produto)
+from .cupons import descrever as descrever_cupom
 from .filters import normalize
 from .main import FOLGA_INTERVALO
 from .notifier import esc, fmt_brl, send_photo, send_telegram
 from .novo_produto import ConversaAdd, Resposta, buscar_em_todas
+from .scrapers import MODULOS, nome_loja
 from .storage import Storage
 
 log = logging.getLogger("monitor.bot")
@@ -49,6 +51,7 @@ COMANDOS = {
     "status": "O monitor está rodando? Como estão as lojas?",
     "proximo": "Quando é a próxima verificação e o próximo resumo",
     "frequencia": "De quanto em quanto tempo receber os preços. Ex.: /frequencia 2h",
+    "cupom": "Cupons de desconto. Ex.: /cupom kabum 10% PROMO10",
     "cancelar": "Cancela o /add em andamento",
     "ajuda": "Lista os comandos",
 }
@@ -333,6 +336,98 @@ def cmd_cancelar(_args: str, _db: Storage, _path: Path) -> str:
     return "Ok, cancelado. Nada foi adicionado."
 
 
+USO_CUPOM = ("Cadastrar: <code>/cupom kabum 10% PROMO10</code> ou <code>/cupom amazon R$50 ECONOMIZA50</code>\n"
+             "Opcional: validade e compra mínima, ex.: <code>/cupom kabum 10% PROMO10 até 15/12 min 500</code>\n"
+             "Apagar: <code>/cupom remover PROMO10</code>")
+
+
+def _chave_loja(texto: str) -> str:
+    """'kabum', 'Mercado Livre', 'mercadolivre' -> chave da loja ('mercadolivre')."""
+    alvo = normalize(texto).replace(" ", "")
+    for chave in MODULOS:
+        if alvo in (chave, normalize(nome_loja(chave)).replace(" ", "")):
+            return chave
+    lojas = ", ".join(MODULOS)
+    raise ErroComando(f"Não conheço a loja “{esc(texto)}”. Lojas: {lojas}.\n\n{USO_CUPOM}")
+
+
+def _parse_data(texto: str, hoje: date | None = None) -> date:
+    """'15/12' (próxima ocorrência) ou '15/12/2026'."""
+    hoje = hoje or date.today()
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", texto)
+    try:
+        if not m:
+            raise ValueError
+        dia, mes, ano = int(m.group(1)), int(m.group(2)), m.group(3)
+        if ano:
+            return date(int(ano) + (2000 if len(ano) == 2 else 0), mes, dia)
+        data = date(hoje.year, mes, dia)
+        return data if data >= hoje else date(hoje.year + 1, mes, dia)
+    except ValueError:
+        raise ErroComando(f"“{esc(texto)}” não é uma data. Use dia/mês, ex.: <code>até 15/12</code>") from None
+
+
+def _listar_cupons(path: Path) -> str:
+    cupons = load_config(path).cupons
+    linhas = ["🎟️ <b>Cupons cadastrados</b>", ""]
+    if not cupons:
+        linhas.append("Nenhum ainda.")
+    for c in cupons:
+        validade = f" · até {date.fromisoformat(c.ate):%d/%m}" if c.ate else ""
+        vencido = " ⚠️ <i>vencido</i>" if c.vencido() else ""
+        linhas.append(f"• <b>{esc(c.codigo)}</b> · {esc(nome_loja(c.loja))} · {descrever_cupom(c)}{validade}{vencido}")
+    linhas += ["", "<i>Os preços dessas lojas passam a ser calculados com o melhor cupom. "
+               "Cupons que a própria loja mostra no anúncio (como os da Amazon) entram sozinhos.</i>", "", USO_CUPOM]
+    return "\n".join(linhas)
+
+
+def cmd_cupom(args: str, _db: Storage, path: Path) -> str:
+    partes = args.split()
+    if not partes:
+        return _listar_cupons(path)
+    if normalize(partes[0]) in ("remover", "apagar", "excluir"):
+        if len(partes) != 2:
+            raise ErroComando("Diga o código. Ex.: <code>/cupom remover PROMO10</code>")
+        lojas = remover_cupom(path, partes[1])
+        return f"🗑️ Cupom <b>{esc(partes[1].upper())}</b> removido ({esc(', '.join(nome_loja(l) for l in lojas))})."
+
+    # a loja pode ter duas palavras ("mercado livre"): tenta com uma e com duas
+    try:
+        loja, resto = _chave_loja(partes[0]), partes[1:]
+    except ErroComando:
+        if len(partes) < 2:
+            raise
+        loja, resto = _chave_loja(" ".join(partes[:2])), partes[2:]
+    if len(resto) < 2:
+        raise ErroComando(f"Faltou o desconto ou o código.\n\n{USO_CUPOM}")
+    desconto, codigo, extras = resto[0], resto[1], resto[2:]
+    pct = valor = minimo = 0.0
+    if m := re.fullmatch(r"(\d+(?:[.,]\d+)?)%", desconto):
+        pct = float(m.group(1).replace(",", "."))
+        if not 0 < pct < 100:
+            raise ErroComando("O desconto em % precisa ser entre 0 e 100.")
+    else:
+        valor = parse_valor(desconto)
+    ate = ""
+    while extras:
+        chave = normalize(extras.pop(0))
+        if not extras:
+            raise ErroComando(f"Faltou o valor depois de “{esc(chave)}”.\n\n{USO_CUPOM}")
+        if chave in ("ate", "validade", "vence"):
+            ate = _parse_data(extras.pop(0)).isoformat()
+        elif chave in ("min", "minimo", "acima"):
+            minimo = parse_valor(extras.pop(0))
+        else:
+            raise ErroComando(f"Não entendi “{esc(chave)}”.\n\n{USO_CUPOM}")
+    cupom = Cupom(loja=loja, codigo=codigo.upper(), pct=pct, valor=valor, minimo=minimo, ate=ate)
+    adicionar_cupom(path, cupom)
+    validade = f", até {date.fromisoformat(ate):%d/%m}" if ate else ""
+    return (f"🎟️ Cupom <b>{esc(cupom.codigo)}</b> cadastrado: {descrever_cupom(cupom)} na "
+            f"<b>{esc(nome_loja(loja))}</b>{validade}.\n"
+            "<i>A partir da próxima verificação, os preços dessa loja vêm com o desconto (e o alvo é comparado "
+            "com o preço já com cupom). O monitor não consegue confirmar se o cupom vale: confira as regras na loja.</i>")
+
+
 HANDLERS = {
     "precos": cmd_precos, "preco": cmd_precos,
     "grafico": cmd_grafico, "historico": cmd_grafico,
@@ -344,6 +439,7 @@ HANDLERS = {
     "cancelar": cmd_cancelar,
     "status": cmd_status,
     "frequencia": cmd_frequencia, "intervalo": cmd_frequencia,
+    "cupom": cmd_cupom, "cupons": cmd_cupom,
     "proximo": cmd_proximo, "quando": cmd_proximo, "horario": cmd_proximo,
     "ajuda": cmd_ajuda, "start": cmd_ajuda, "help": cmd_ajuda,
 }

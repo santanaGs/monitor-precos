@@ -14,9 +14,15 @@ class Offer:
     parcelas: int | None = None  # número máximo de parcelas sem juros
     vendedor: str | None = None
     coletado_em: datetime = field(default_factory=datetime.now)
+    # cupom mostrado no anúncio. Com valor (Amazon): cupom_pct ou cupom_valor; só o selo (Kabum, Americanas): só o texto
+    cupom: str | None = None
+    cupom_pct: float | None = None
+    cupom_valor: float | None = None
     # preenchidos pelo main, conforme o produto pesquisado
     produto: str = ""
-    preco: float = 0.0  # o preço comparado com o alvo (à vista ou parcelado, conforme o produto)
+    preco: float = 0.0  # o preço comparado com o alvo (à vista ou parcelado, já com o melhor cupom)
+    preco_sem_cupom: float | None = None  # preenchido só quando um cupom foi aplicado
+    cupom_usado: str | None = None  # ex.: "cupom PROMO10 (10%)", "cupom de 15% da Amazon"
 
     def preco_por_tipo(self, tipo: str) -> float | None:
         return self.preco_parcelado if tipo == "parcelado" else self.preco_pix

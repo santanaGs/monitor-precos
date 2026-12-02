@@ -82,3 +82,18 @@ proibidas = [
   # condição
   "usado", "seminovo",
 ]
+
+
+# ============================================================
+#  Cupons (opcional): mais fácil pelo Telegram, com /cupom kabum 10% PROMO10
+# ============================================================
+# Cada cupom vale para todos os produtos da loja. Informe pct (%) OU valor (R$).
+# Cupons não se acumulam: o monitor usa o que der mais desconto, e compara o alvo com o preço já com cupom.
+# Os cupons que a própria loja mostra no anúncio (como os da Amazon) entram sozinhos.
+#
+# [[cupons]]
+# loja = "kabum"          # chave da loja, como em `lojas`
+# codigo = "PROMO10"
+# pct = 10.0              # ou: valor = 50.0
+# minimo = 500.0          # opcional: só para compras a partir deste valor
+# ate = "2026-12-15"      # opcional: validade

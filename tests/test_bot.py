@@ -122,7 +122,7 @@ def test_monitor_respeita_pausa(tmp_path, monkeypatch, gta):
     enviados = []
     monkeypatch.setattr(main, "send_telegram", lambda *a, **k: enviados.append(a[2]) or True)
     barato = Offer(loja="Amazon", titulo="t", url="https://a/1", preco_pix=200.0, preco=200.0, produto=gta.nome)
-    monkeypatch.setattr(main, "coletar", lambda produto, lojas, status=None: ([barato], []))
+    monkeypatch.setattr(main, "coletar", lambda produto, lojas, status=None, cupons=None: ([barato], []))
     cfg = Config(produtos=[gta], lojas=[], resumo_diario=False, telegram_token="x", telegram_chat_id="1",
                  db_path=tmp_path / "p.db")
 

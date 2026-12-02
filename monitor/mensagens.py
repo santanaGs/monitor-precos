@@ -33,6 +33,14 @@ def _linhas_preco(o: Offer, produto: Produto) -> list[str]:
         linhas = [f"💰 <b>{pix}</b>"]
         if parcelado:
             linhas.append(f"💳 ou {parcelado}")
+    if o.cupom_usado:
+        # o preço da loja vira referência ("sem cupom"); em destaque fica o que você paga com o cupom
+        linhas = [f"🎟️ <b>{fmt_brl(o.preco)} com {esc(o.cupom_usado)}</b>"] + [
+            l.replace("<b>", "").replace("</b>", "") + (" (sem cupom)" if i == 0 else "")
+            for i, l in enumerate(linhas)
+        ]
+    elif o.cupom:
+        linhas.append(f"🎟️ Anúncio com <i>{esc(o.cupom)}</i> (valor não informado; confira na loja)")
     return linhas
 
 
@@ -77,12 +85,12 @@ def inicio(o: Offer, produto: Produto) -> str:
     ])
 
 
-Bloco = tuple[Produto, list[tuple[str, float, str]], float | None, list[str]]
+Bloco = tuple[Produto, list[tuple], float | None, list[str]]  # ver resumo()
 Fotografia = dict[str, dict[str, float]]  # produto -> loja -> menor preço (o que foi enviado da última vez)
 
 
 def fotografia(blocos: list[Bloco]) -> Fotografia:
-    return {p.nome: {loja: round(preco, 2) for loja, preco, _url in menores} for p, menores, _h, _pr in blocos}
+    return {p.nome: {loja: round(preco, 2) for loja, preco, *_ in menores} for p, menores, _h, _pr in blocos}
 
 
 def _variacao(preco: float, antes: float | None) -> str:
@@ -98,21 +106,26 @@ def _variacao(preco: float, antes: float | None) -> str:
 
 def resumo(blocos: list[Bloco], titulo: str = "📊 <b>Resumo diário</b>",
            vazio: str = "Nenhuma oferta nas últimas 24h.", anterior: Fotografia | None = None) -> str:
-    """blocos: (produto, [(loja, preço, url) do mais barato ao mais caro], menor histórico, problemas).
+    """blocos: (produto, [(loja, preço, url[, cupom usado]) do mais barato ao mais caro], menor histórico, problemas).
     `anterior`: preços do envio anterior; cada loja ganha ⬇️/⬆️/🆕 em relação a ele."""
     linhas = [f"{titulo} · {datetime.now():%d/%m %H:%M}"]
     for produto, menores, historico, problemas in blocos:
         antes = (anterior or {}).get(produto.nome)  # produto novo (ou sem envio anterior): sem marcações
 
-        def var(loja: str, preco: float) -> str:
-            return _variacao(preco, antes.get(loja)) if antes is not None else ""
+        def var(loja: str, preco: float, extra: list) -> str:
+            cupom = " 🎟️" if extra and extra[0] else ""
+            return cupom + (_variacao(preco, antes.get(loja)) if antes is not None else "")
 
         linhas += ["", f"🛒 <b>{esc(produto.nome)}</b>",
                    f"<i>{produto.descricao_preco} · alvo {fmt_brl(produto.preco_alvo)}</i>"]
         if menores:
-            loja, preco, url = menores[0]
-            linhas.append(f"🥇 {link(url, loja)}: <b>{fmt_brl(preco)}</b>{var(loja, preco)} · {_status_alvo(preco, produto)}")
-            linhas += [f"▫️ {link(url, loja)}: {fmt_brl(preco)}{var(loja, preco)}" for loja, preco, url in menores[1:]]
+            loja, preco, url, *extra = menores[0]
+            linhas.append(f"🥇 {link(url, loja)}: <b>{fmt_brl(preco)}</b>{var(loja, preco, extra)}"
+                          f" · {_status_alvo(preco, produto)}")
+            linhas += [f"▫️ {link(url, loja)}: {fmt_brl(preco)}{var(loja, preco, extra)}"
+                       for loja, preco, url, *extra in menores[1:]]
+            if any(len(m) > 3 and m[3] for m in menores):
+                linhas.append("<i>🎟️ = preço com cupom</i>")
         else:
             linhas.append(vazio)
         if historico:
