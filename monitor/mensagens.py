@@ -142,3 +142,38 @@ def teste(produtos: list[Produto]) -> str:
         f"• {esc(p.nome)}: alvo {fmt_brl(p.preco_alvo)} ({p.descricao_preco})" for p in produtos
     )
     return f"✅ <b>Monitor de preços funcionando!</b>\n\nProdutos monitorados:\n{itens}"
+
+
+# ---------------------------------------------------------------- botões (inline keyboard do Telegram)
+
+LIMITE_CALLBACK = 64  # bytes de callback_data aceitos pelo Telegram
+MAX_BOTOES_PRODUTOS = 8
+Teclado = list[list[dict]]
+
+
+def _cortar_bytes(texto: str, limite: int) -> str:
+    return texto.encode("utf-8")[:limite].decode("utf-8", errors="ignore").rstrip()
+
+
+def comando_botao(comando: str) -> str:
+    """O callback_data de um botão de ação é o próprio texto do comando (o bot roda como se fosse digitado)."""
+    return _cortar_bytes(comando, LIMITE_CALLBACK)
+
+
+def botoes_alerta(o: Offer, produto: Produto) -> Teclado:
+    return [
+        [{"text": "🛒 Ver oferta", "url": o.url}],
+        [{"text": "📈 Gráfico", "callback_data": comando_botao(f"/grafico {produto.nome}")},
+         {"text": "⏸️ Pausar 24h", "callback_data": comando_botao("/pausar 24h")}],
+    ]
+
+
+def botoes_precos(blocos: list[Bloco]) -> Teclado:
+    """Um botão por produto, abrindo a oferta mais barata (a 🥇 da mensagem)."""
+    teclado = []
+    for produto, menores, _h, _p in blocos:
+        if menores and len(teclado) < MAX_BOTOES_PRODUTOS:
+            _loja, preco, url, *_ = menores[0]
+            nome = produto.nome if len(produto.nome) <= 28 else produto.nome[:27].rstrip() + "…"
+            teclado.append([{"text": f"🛒 {nome} · {fmt_brl(preco)}", "url": url}])
+    return teclado

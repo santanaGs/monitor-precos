@@ -85,7 +85,7 @@ def test_add_limita_tamanho_do_nome(tmp_path):
 def test_legenda_longa_vai_em_mensagem_separada(monkeypatch):
     from monitor.novo_produto import Resposta
     enviados = []
-    monkeypatch.setattr(bot, "send_photo", lambda tok, chat, png, leg="": enviados.append(("foto", leg)))
+    monkeypatch.setattr(bot, "send_photo", lambda tok, chat, png, leg="", **_kw: enviados.append(("foto", leg)))
     monkeypatch.setattr(bot, "send_telegram", lambda tok, chat, txt, **k: enviados.append(("texto", txt)))
 
     class Cfg:

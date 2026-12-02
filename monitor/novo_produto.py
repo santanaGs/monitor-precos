@@ -43,6 +43,7 @@ class Resposta:
     texto: str
     botoes: list[str] | None = None  # teclado de resposta rápida no Telegram
     foto: bytes | None = None  # PNG; o texto vira a legenda
+    inline: list[list[dict]] | None = None  # botões embaixo da mensagem (links ou comandos)
 
 
 Busca = Callable[[str], list[Offer]]  # termo -> ofertas de todas as lojas

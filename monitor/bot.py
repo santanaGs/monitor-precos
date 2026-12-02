@@ -26,7 +26,7 @@ from .config_edit import (ErroComando, adicionar_cupom, encontrar_produto, mudar
 from .cupons import descrever as descrever_cupom
 from .filters import normalize
 from .main import FOLGA_INTERVALO
-from .notifier import esc, fmt_brl, send_photo, send_telegram
+from .notifier import answer_callback, esc, fmt_brl, send_photo, send_telegram
 from .novo_produto import ConversaAdd, Resposta, buscar_em_todas
 from .scrapers import MODULOS, nome_loja
 from .storage import Storage
@@ -56,6 +56,9 @@ COMANDOS = {
     "ajuda": "Lista os comandos",
 }
 
+# comandos que os botões das mensagens podem rodar (o callback_data é o texto do comando)
+COMANDOS_DE_BOTAO = ("/grafico", "/pausar")
+
 # conversa do /add em andamento (o bot só atende um chat, então basta uma)
 _conversa: ConversaAdd | None = None
 
@@ -79,13 +82,13 @@ def cmd_ajuda(_args: str, _db: Storage, _path: Path) -> str:
     return "\n".join(linhas)
 
 
-def cmd_precos(_args: str, db: Storage, path: Path) -> str:
+def cmd_precos(_args: str, db: Storage, path: Path) -> Resposta:
     cfg = load_config(path)
     blocos = [(p, db.ultimos_por_loja(p.nome), db.menor_preco_historico(p.nome), []) for p in cfg.produtos]
     texto = mensagens.resumo(blocos, titulo="💲 <b>Preços agora</b>", vazio="Ainda não foi coletado.")
     if ate := db.pausado_ate():
         texto += f"\n\n⏸️ Alertas pausados até {ate:%d/%m %H:%M}."
-    return texto
+    return Resposta(texto, inline=mensagens.botoes_precos(blocos))
 
 
 def cmd_alvo(args: str, db: Storage, path: Path) -> str:
@@ -143,7 +146,9 @@ def cmd_grafico(args: str, db: Storage, path: Path) -> Resposta:
     if not serie:
         return Resposta(f"Ainda não há preços de <b>{esc(produto.nome)}</b> nos últimos {dias} dias.")
     png = grafico.renderizar_png(grafico.montar_svg(produto, serie, dias))
-    return Resposta(grafico.legenda(produto, serie, dias), foto=png)
+    atuais = db.ultimos_por_loja(produto.nome)
+    inline = [[{"text": "🛒 Ver oferta mais barata", "url": atuais[0][2]}]] if atuais else None
+    return Resposta(grafico.legenda(produto, serie, dias), foto=png, inline=inline)
 
 
 def _ha_quanto(momento: datetime) -> str:
@@ -505,26 +510,39 @@ def _registrar_comandos(client: httpx.Client, api: str) -> None:
 
 
 def _processar(update: dict, cfg) -> None:
-    msg = update.get("message") or {}
-    texto, chat_id = msg.get("text"), str((msg.get("chat") or {}).get("id", ""))
+    botao = update.get("callback_query")  # toque num botão de ação de uma mensagem
+    msg = (botao.get("message") if botao else update.get("message")) or {}
+    texto = botao.get("data") if botao else msg.get("text")
+    chat_id = str((msg.get("chat") or {}).get("id", ""))
     if not texto:
         return
     if chat_id != cfg.telegram_chat_id:
         log.warning("Ignorando mensagem de chat não autorizado %s", chat_id)
         return
-    log.info("Comando recebido: %s", texto[:100])
+    if botao:
+        answer_callback(cfg.telegram_token, botao.get("id"))
+        # o callback_data é o texto de um comando; só os que os botões das mensagens usam
+        if not texto.startswith(COMANDOS_DE_BOTAO):
+            log.warning("Ignorando botão com comando não permitido: %s", texto[:64])
+            return
+    log.info("%s recebido: %s", "Botão" if botao else "Comando", texto[:100])
 
     def enviar(resposta: Resposta) -> None:
         if resposta.foto:
             # legenda tem limite de 1024; cortar HTML no meio faria o Telegram recusar a foto
             cabe = len(resposta.texto) <= LIMITE_LEGENDA
-            send_photo(cfg.telegram_token, cfg.telegram_chat_id, resposta.foto, resposta.texto if cabe else "")
+            inline = {"inline_keyboard": resposta.inline} if resposta.inline else None
+            send_photo(cfg.telegram_token, cfg.telegram_chat_id, resposta.foto, resposta.texto if cabe else "",
+                       reply_markup=inline if cabe else None)
             if cabe:
                 return
-        teclado = (
-            {"keyboard": [[{"text": b}] for b in resposta.botoes], "resize_keyboard": True, "one_time_keyboard": True}
-            if resposta.botoes else {"remove_keyboard": True}
-        )
+        if resposta.inline:
+            teclado = {"inline_keyboard": resposta.inline}
+        elif resposta.botoes:
+            teclado = {"keyboard": [[{"text": b}] for b in resposta.botoes], "resize_keyboard": True,
+                       "one_time_keyboard": True}
+        else:
+            teclado = {"remove_keyboard": True}
         send_telegram(cfg.telegram_token, cfg.telegram_chat_id, resposta.texto, reply_markup=teclado)
 
     db = Storage(cfg.db_path)
@@ -564,7 +582,7 @@ def rodar() -> int:
         while True:
             try:
                 r = client.get(f"{api}/getUpdates", params={
-                    "offset": offset, "timeout": 50, "allowed_updates": '["message"]',
+                    "offset": offset, "timeout": 50, "allowed_updates": '["message", "callback_query"]',
                 })
                 r.raise_for_status()
                 for update in r.json().get("result", []):

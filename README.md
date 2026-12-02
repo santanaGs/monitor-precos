@@ -110,6 +110,8 @@ Para testar uma loja sozinha com todos os produtos: `.venv\Scripts\python -m mon
 **`/add` passo a passo.** O bot pergunta o nome (como você pesquisaria na loja, ex.: `gta 6 xbox`), o preço alvo e se o alvo vale para o preço à vista ou para o parcelado. Depois **pesquisa nas lojas na hora** e mostra os anúncios que passaram no filtro automático. Se aparecer anúncio errado, mande palavras para excluir (ex.: `suporte, digital`) e veja a lista de novo. Toque em **Salvar** quando estiver bom.
 O filtro automático exige todas as palavras do nome, já com variações comuns (`6` ↔ `vi`, `ps5` ↔ `playstation 5`, `gta` ↔ `grand theft auto`). Ele exclui usados e recondicionados e aceita preços de 50% a 400% do alvo. Para ajustes finos, edite o bloco do produto no `config.toml`. `/cancelar` desiste no meio.
 
+**Botões nas mensagens.** Os alertas vêm com `🛒 Ver oferta`, `📈 Gráfico` e `⏸️ Pausar 24h`. A mensagem de preços, o resumo diário e o `/precos` trazem um botão por produto, que abre a oferta mais barata.
+
 Para o produto, basta um pedaço do nome. O bot só obedece ao chat do `TELEGRAM_CHAT_ID`. Quando ele muda o `config.toml`, os comentários são preservados e o arquivo anterior fica salvo em `config.toml.bak`. As mudanças valem a partir da próxima verificação. O log do bot fica em `logs\bot.log`.
 
 ## Cupons

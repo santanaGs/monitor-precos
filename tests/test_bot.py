@@ -395,7 +395,7 @@ def test_enviar_precos_so_com_mudanca(tmp_path, gta):
     s = Storage(tmp_path / "p.db")
     enviados = []
 
-    def enviar(texto):
+    def enviar(texto, **_kw):
         enviados.append(texto)
         return True
 

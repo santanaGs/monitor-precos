@@ -135,13 +135,13 @@ def menores_por_loja(ofertas: list[Offer]) -> list[tuple[str, float, str, str | 
     return [(o.loja, o.preco, o.url, o.cupom_usado) for o in sorted(melhores.values(), key=lambda o: o.preco)]
 
 
-def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> str:
+def montar_resumo(db: Storage, cfg: Config, problemas: dict[str, list[str]]) -> tuple[str, mensagens.Teclado]:
     desde = datetime.now() - timedelta(hours=24)
     blocos = [
         (p, db.menor_por_loja(p.nome, desde), db.menor_preco_historico(p.nome), problemas.get(p.nome, []))
         for p in cfg.produtos
     ]
-    return mensagens.resumo(blocos)
+    return mensagens.resumo(blocos), mensagens.botoes_precos(blocos)
 
 
 def enviar_precos(db: Storage, cfg: Config, blocos: list[mensagens.Bloco], enviar, dry_run: bool) -> None:
@@ -166,7 +166,7 @@ def enviar_precos(db: Storage, cfg: Config, blocos: list[mensagens.Bloco], envia
         return
     texto = mensagens.resumo(blocos, titulo="🔎 <b>Menores preços agora</b>",
                              vazio="Nenhuma oferta encontrada nesta verificação.", anterior=anterior)
-    if enviar(texto) and not dry_run:
+    if enviar(texto, teclado=mensagens.botoes_precos(blocos)) and not dry_run:
         db.set_meta("ultimo_envio_precos", datetime.now().isoformat(timespec="seconds"))
         db.set_meta("ultimo_envio_precos_dados", json.dumps(agora, ensure_ascii=False))
 
@@ -178,11 +178,12 @@ def executar(cfg: Config, dry_run: bool) -> int:
     if pausado_ate:
         log.info("Mensagens pausadas até %s (/retomar no Telegram para voltar)", f"{pausado_ate:%d/%m %H:%M}")
 
-    def enviar(texto: str, preview: bool = False) -> bool:
+    def enviar(texto: str, preview: bool = False, teclado: mensagens.Teclado | None = None) -> bool:
         # pausado: não envia nem marca como enviado, então o alerta sai depois da pausa se ainda valer
         if pausado_ate and not dry_run:
             return False
-        return send_telegram(cfg.telegram_token, cfg.telegram_chat_id, texto, dry_run, preview)
+        markup = {"inline_keyboard": teclado} if teclado else None
+        return send_telegram(cfg.telegram_token, cfg.telegram_chat_id, texto, dry_run, preview, markup)
 
     total = 0
     problemas: dict[str, list[str]] = {}
@@ -201,14 +202,15 @@ def executar(cfg: Config, dry_run: bool) -> int:
 
             if menor_anterior is None:
                 # primeira vez deste produto: não dispara "novo mínimo", só avisa que começou
-                enviar(mensagens.inicio(melhor, produto))
+                enviar(mensagens.inicio(melhor, produto), teclado=mensagens.botoes_alerta(melhor, produto))
 
             for oferta, motivo in decidir_alertas(ofertas, produto, menor_anterior):
                 if db.alerta_recente(oferta.url, oferta.preco, cfg.horas_antispam):
                     log.info("Alerta já enviado recentemente, pulando: %s", oferta)
                     continue
                 log.info("ALERTA %s (%s): %s", produto.nome, motivo, oferta)
-                if enviar(mensagens.alerta(oferta, produto, motivo, menor_anterior), preview=True) and not dry_run:
+                texto = mensagens.alerta(oferta, produto, motivo, menor_anterior)
+                if enviar(texto, preview=True, teclado=mensagens.botoes_alerta(oferta, produto)) and not dry_run:
                     db.registrar_alerta(oferta.url, oferta.preco)
 
             if dry_run:
@@ -224,7 +226,8 @@ def executar(cfg: Config, dry_run: bool) -> int:
 
         hoje = date.today().isoformat()
         if cfg.resumo_diario and datetime.now().hour >= cfg.hora_resumo and db.get_meta("ultimo_resumo") != hoje:
-            if enviar(montar_resumo(db, cfg, problemas)):
+            texto, teclado = montar_resumo(db, cfg, problemas)
+            if enviar(texto, teclado=teclado):
                 db.set_meta("ultimo_resumo", hoje)
         return 0 if total else 1
     finally:

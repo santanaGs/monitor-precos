@@ -34,17 +34,28 @@ def send_telegram(
     return _chamar_api(token, "sendMessage", data=dados, timeout=20)
 
 
-def send_photo(token: str | None, chat_id: str | None, png: bytes, legenda: str = "") -> bool:
+def send_photo(token: str | None, chat_id: str | None, png: bytes, legenda: str = "",
+               reply_markup: dict | None = None) -> bool:
     """Envia uma imagem com legenda em HTML (máx. 1024 caracteres)."""
     if not token or not chat_id:
         log.info("Telegram não configurado no .env; imagem não enviada")
         return False
+    dados = {"chat_id": chat_id, "caption": legenda, "parse_mode": "HTML"}
+    if reply_markup:
+        dados["reply_markup"] = json.dumps(reply_markup)
     return _chamar_api(
         token, "sendPhoto",
-        data={"chat_id": chat_id, "caption": legenda, "parse_mode": "HTML"},
+        data=dados,
         files={"photo": ("grafico.png", png, "image/png")},
         timeout=60,
     )
+
+
+def answer_callback(token: str | None, callback_id: str | None) -> bool:
+    """Confirma o toque num botão de ação (senão o Telegram fica mostrando "carregando" nele)."""
+    if not token or not callback_id:
+        return False
+    return _chamar_api(token, "answerCallbackQuery", data={"callback_query_id": callback_id}, timeout=10)
 
 
 def _chamar_api(token: str, metodo: str, **kwargs) -> bool:
